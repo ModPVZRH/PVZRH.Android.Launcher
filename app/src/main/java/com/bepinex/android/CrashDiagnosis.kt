@@ -2,6 +2,8 @@ package com.bepinex.android
 
 /** Classifies fatal evidence; ordinary plugin errors never establish a crash cause. */
 object CrashDiagnosis {
+    private const val SIGKILL = 9
+
     enum class Kind { UNKNOWN, JAVA, MANAGED, NATIVE, SIGNAL, LOW_MEMORY, ANR, RESOURCE, INITIALIZATION }
 
     data class Result(
@@ -24,7 +26,13 @@ object CrashDiagnosis {
     private val nativeSignal = Regex("(?:Fatal )?signal\\s+\\d+\\s+\\(SIG\\w+\\)[^\\n]*", RegexOption.IGNORE_CASE)
     private val nativeFrame = Regex("#\\d+\\s+pc\\s+[0-9a-fA-F]+\\s+.*")
 
-    fun analyze(javaCrash: String, logcat: String, exitReason: String? = null, status: Int = 0): Result {
+    fun analyze(
+        javaCrash: String,
+        logcat: String,
+        exitReason: String? = null,
+        status: Int = 0,
+        unityRequestedExit: Boolean = false
+    ): Result {
         val lines = logcat.lineSequence().map { epochLine.matchEntire(it)?.groupValues?.get(4) ?: it }.toList()
         val fatalJava = lines.indexOfLast { it.contains("FATAL EXCEPTION:") }
         val managed = lines.indexOfLast { it.trimStart().startsWith("Unhandled exception", ignoreCase = true) }
@@ -39,6 +47,12 @@ object CrashDiagnosis {
         val cause = exceptionLines.lastOrNull { it.trimStart().startsWith("Caused by: ") }
             ?.trim()?.removePrefix("Caused by: ") ?: exceptions.firstOrNull()
         val signal = lines.asReversed().firstNotNullOfOrNull { nativeSignal.find(it)?.value }
+        val loggedKind = when {
+            javaCrash.isNotBlank() || fatalJava >= 0 -> Kind.JAVA
+            managed >= 0 -> Kind.MANAGED
+            signal != null -> Kind.NATIVE
+            else -> Kind.UNKNOWN
+        }
         val kind = when (exitReason) {
             "LOW_MEMORY" -> Kind.LOW_MEMORY
             "ANR" -> Kind.ANR
@@ -46,13 +60,12 @@ object CrashDiagnosis {
             "INITIALIZATION_FAILURE" -> Kind.INITIALIZATION
             "CRASH_NATIVE" -> Kind.NATIVE
             "CRASH" -> Kind.JAVA
-            "SIGNALED" -> if (signal != null) Kind.NATIVE else Kind.SIGNAL
-            else -> when {
-                javaCrash.isNotBlank() || fatalJava >= 0 -> Kind.JAVA
-                managed >= 0 -> Kind.MANAGED
+            "SIGNALED" -> when {
                 signal != null -> Kind.NATIVE
-                else -> Kind.UNKNOWN
+                status == SIGKILL && unityRequestedExit -> loggedKind
+                else -> Kind.SIGNAL
             }
+            else -> loggedKind
         }
         return Result(
             kind = kind,
@@ -75,7 +88,7 @@ object CrashDiagnosis {
         6 -> "SIGABRT (6)"
         7 -> "SIGBUS (7)"
         8 -> "SIGFPE (8)"
-        9 -> "SIGKILL (9)"
+        SIGKILL -> "SIGKILL (9)"
         11 -> "SIGSEGV (11)"
         15 -> "SIGTERM (15)"
         31 -> "SIGSYS (31)"

@@ -26,14 +26,6 @@ object ProcessExitDiagnostics {
         val nativeTrace: ByteArray? = null
     ) {
         val reasonLabel: String get() = reasonName(reason)
-        val isAbnormal: Boolean
-            get() = reason == ApplicationExitInfo.REASON_CRASH ||
-                reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
-                reason == ApplicationExitInfo.REASON_ANR ||
-                reason == ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE ||
-                reason == ApplicationExitInfo.REASON_LOW_MEMORY ||
-                reason == ApplicationExitInfo.REASON_INITIALIZATION_FAILURE ||
-                reason == ApplicationExitInfo.REASON_SIGNALED
 
         fun format(): String = buildString {
             appendLine("process=$processName")

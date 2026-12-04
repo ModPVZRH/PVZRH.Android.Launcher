@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import com.bepinex.android.BepInExLog
+import com.bepinex.android.GameDiagnosticSession
 import com.bepinex.android.settings.AppSettings
 import top.canyie.pine.Pine
 import top.canyie.pine.callback.MethodHook
@@ -84,7 +85,7 @@ object UnityPlayerHooks {
 
         BepInExLog.i("Found ${constructors.size} UnityPlayer constructor(s) to hook")
 
-        installKillHook(unityPlayerClass)
+        installKillHook(unityPlayerClass, gameContext.packageName)
         installActivityContextHook(classLoader, gameContext, fusionApplication)
 
         // Find activity field on UnityPlayer (usually m_Activity)
@@ -170,7 +171,7 @@ object UnityPlayerHooks {
      * game ClassLoader. This must not use Class.forName(), which would resolve
      * against the launcher's ClassLoader in release builds.
      */
-    private fun installKillHook(unityPlayerClass: Class<*>) {
+    private fun installKillHook(unityPlayerClass: Class<*>, packageName: String) {
         if (!killHookInstalled.compareAndSet(false, true)) {
             BepInExLog.i("UnityPlayer.kill() hook already installed")
             return
@@ -205,6 +206,7 @@ object UnityPlayerHooks {
                             "UnityPlayer.kill() allowed after ${elapsed}ms -- " +
                                 "letting process exit"
                         )
+                        GameDiagnosticSession.recordUnityExit(packageName)
                     }
                 }
             })

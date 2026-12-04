@@ -2,6 +2,7 @@ package com.bepinex.android
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.Properties
 
 class CrashDiagnosisTest {
     @Test fun javaCauseChainUsesDeepestCauseAndItsFrame() {
@@ -67,6 +68,52 @@ class CrashDiagnosisTest {
         val result = CrashDiagnosis.analyze("", "", "SIGNALED", 9)
         assertEquals(CrashDiagnosis.Kind.SIGNAL, result.kind)
         assertEquals("SIGKILL (9)", result.signal)
+    }
+
+    @Test fun unityExitWithSigkillAndNoFatalEvidenceIsIgnored() {
+        val result = CrashDiagnosis.analyze(
+            "", "Sending signal. PID: 123 SIG: 9", "SIGNALED", 9, unityRequestedExit = true
+        )
+        assertEquals(CrashDiagnosis.Kind.UNKNOWN, result.kind)
+        assertNull(result.signal)
+    }
+
+    @Test fun unityExitDoesNotHideFatalEvidence() {
+        val java = CrashDiagnosis.analyze(
+            "java.lang.IllegalStateException: shutdown failed", "", "SIGNALED", 9, unityRequestedExit = true
+        )
+        val managed = CrashDiagnosis.analyze(
+            "", "Unhandled exception. System.InvalidOperationException: shutdown failed",
+            "SIGNALED", 9, unityRequestedExit = true
+        )
+        val native = CrashDiagnosis.analyze(
+            "", "Fatal signal 11 (SIGSEGV)", "SIGNALED", 9, unityRequestedExit = true
+        )
+        assertEquals(CrashDiagnosis.Kind.JAVA, java.kind)
+        assertEquals(CrashDiagnosis.Kind.MANAGED, managed.kind)
+        assertEquals(CrashDiagnosis.Kind.NATIVE, native.kind)
+    }
+
+    @Test fun unityExitOnlySuppressesSigkill() {
+        val otherSignal = CrashDiagnosis.analyze("", "", "SIGNALED", 15, unityRequestedExit = true)
+        val nativeCrash = CrashDiagnosis.analyze("", "", "CRASH_NATIVE", 11, unityRequestedExit = true)
+        assertEquals(CrashDiagnosis.Kind.SIGNAL, otherSignal.kind)
+        assertEquals(CrashDiagnosis.Kind.NATIVE, nativeCrash.kind)
+    }
+
+    @Test fun unityExitMarkerMustMatchTheSessionPidAndExitTime() {
+        val session = Properties().apply {
+            setProperty("pid", "123")
+            setProperty("startedAt", "1000")
+        }
+        assertFalse(GameDiagnosticSession.matchesUnityExit(session, 123, 10_001L))
+        session.setProperty("unityExitAt", "10000")
+        assertTrue(GameDiagnosticSession.matchesUnityExit(session, 123, 10_001L))
+        assertFalse(GameDiagnosticSession.matchesUnityExit(session, 456, 10_001L))
+        assertFalse(GameDiagnosticSession.matchesUnityExit(session, 123, 9_999L))
+        assertFalse(GameDiagnosticSession.matchesUnityExit(session, 123, 15_001L))
+        session.setProperty("startedAt", "10001")
+        assertFalse(GameDiagnosticSession.matchesUnityExit(session, 123, 10_002L))
     }
 
     @Test fun logcatFilteringRejectsOldSessionsOtherProcessesAndOtherTombstones() {

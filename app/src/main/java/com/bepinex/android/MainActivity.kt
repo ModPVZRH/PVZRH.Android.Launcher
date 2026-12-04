@@ -704,8 +704,12 @@ class MainActivity : ComponentActivity() {
             val logcatText = CrashDiagnosis.selectSessionLogcat(
                 capturedLogcat + "\n" + dumpGameLogcat(), pid, "${this.packageName}:game", started
             ).lines().distinct().joinToString("\n")
-            val diagnosis = CrashDiagnosis.analyze(javaCrash, logcatText, exitRecord?.reasonLabel, exitRecord?.status ?: 0)
-            if (diagnosis.kind == CrashDiagnosis.Kind.UNKNOWN && exitRecord?.isAbnormal != true) return null
+            val unityRequestedExit = exitRecord?.let {
+                GameDiagnosticSession.matchesUnityExit(session, it.pid, it.timestamp)
+            } == true
+            val diagnosis = CrashDiagnosis.analyze(
+                javaCrash, logcatText, exitRecord?.reasonLabel, exitRecord?.status ?: 0, unityRequestedExit
+            )
             val reason = getString(when (diagnosis.kind) {
                 CrashDiagnosis.Kind.JAVA -> R.string.crash_reason_java
                 CrashDiagnosis.Kind.MANAGED -> R.string.crash_reason_managed
@@ -715,7 +719,7 @@ class MainActivity : ComponentActivity() {
                 CrashDiagnosis.Kind.ANR -> R.string.crash_reason_anr
                 CrashDiagnosis.Kind.RESOURCE -> R.string.crash_reason_resource
                 CrashDiagnosis.Kind.INITIALIZATION -> R.string.crash_reason_initialization
-                CrashDiagnosis.Kind.UNKNOWN -> R.string.crash_reason_unknown
+                CrashDiagnosis.Kind.UNKNOWN -> return null
             })
             val log = buildString {
                 appendLine("=== Crash diagnosis ===")
