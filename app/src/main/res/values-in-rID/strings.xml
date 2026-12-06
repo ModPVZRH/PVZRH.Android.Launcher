@@ -120,7 +120,7 @@
     <string name="modpack_import_search_modpacks">Mencari paket</string>
     <string name="modpack_import_search_mods">Mencari mod</string>
     <string name="modpack_import_selected_count">Dipilih %1$d / %2$d dari</string>
-    <string name="modpack_import_search_empty">No matches</string>
+    <string name="modpack_import_search_empty"></string>
     <string name="modpack_import_result_count">%d shown</string>
     <string name="modpack_import_confirm_count">Import (%d)</string>
     <string name="modpack_import_pack_count">%d modpacks</string>
