@@ -11,21 +11,21 @@
     <string name="nav_about">Portuguese</string>
     <!-- Game Detection -->
     <string name="scan_title">Portuguese</string>
-    <string name="scanning">Checking PlantsVsZombiesRH…</string>
-    <string name="no_games_found">PlantsVsZombiesRH Not Found</string>
-    <string name="no_games_hint">Install Plants vs. Zombies: Fusion, then tap Rescan. The package name is com.LanPiaoPiao.PlantsVsZombiesRH.</string>
-    <string name="scan_again">Scan Again</string>
-    <string name="rescan">Rescan</string>
+    <string name="scanning">Portuguese...</string>
+    <string name="no_games_found">Portuguese</string>
+    <string name="no_games_hint">Portuguese.</string>
+    <string name="scan_again">Portuguese</string>
+    <string name="rescan">Portuguese</string>
     <!-- Framework Status -->
-    <string name="framework_ready">BepInEx Ready</string>
-    <string name="framework_setting_up">Setting up…</string>
+    <string name="framework_ready">Portuguese</string>
+    <string name="framework_setting_up">Brasil...</string>
     <string name="framework_setup_failed">Setup failed</string>
     <string name="framework_setup_failed_permission">All files access is required to extract BepInEx</string>
     <string name="framework_retry">Retry setup</string>
     <string name="extracting">Extracting BepInEx…</string>
     <string name="mod_count">%d mod(s)</string>
     <!-- Actions -->
-    <string name="import_mod">Import Mod</string>
+    <string name="import_mod">Brasil</string>
     <string name="launch">Launch</string>
     <string name="game_manage_saves">Manage Saves</string>
     <string name="game_manage_saves_desc">Manage backups and restores for this game</string>
