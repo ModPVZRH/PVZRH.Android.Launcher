@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -70,6 +72,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.bepinex.android.GameDetector
 import com.bepinex.android.R
+import com.bepinex.android.ui.components.rememberRemoteImage
 import com.bepinex.android.ui.onboarding.LocalCoachMarkTargets
 import com.bepinex.android.ui.theme.glassContainerColor
 import com.bepinex.android.ui.theme.glassSurface
@@ -93,6 +97,7 @@ fun GameScreen(
     isExtracting: Boolean,
     extractionStatus: String,
     extractionError: String? = null,
+    gameBannerUrl: String? = null,
     activeModpackName: String?,
     activeModpackEnabledCount: Int,
     activeModpackModCount: Int,
@@ -225,7 +230,7 @@ fun GameScreen(
                     item(key = "selected-${game.packageName}") {
                         val coachTargets = LocalCoachMarkTargets.current
                         val gameInfo: @Composable () -> Unit = {
-                            GameHeader(game, isFrameworkReady, isExtracting, extractionError, twoColumns)
+                            GameHeader(game, gameBannerUrl, isFrameworkReady, isExtracting, extractionError, twoColumns)
                         }
                         val actions: @Composable () -> Unit = {
                             Surface(
@@ -414,6 +419,7 @@ private fun GameSelectionCard(
 @Composable
 private fun GameHeader(
     game: GameDetector.DetectedGame,
+    bannerUrl: String?,
     ready: Boolean,
     extracting: Boolean,
     error: String?,
@@ -424,19 +430,21 @@ private fun GameHeader(
     val failed = !ready && !extracting && error != null
     Surface(color = colors.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
         Column {
-            Box(
-                Modifier.fillMaxWidth()
-                    .heightIn(min = if (twoColumns || largeText) 88.dp else 112.dp)
-                    .gameGarden()
-                    .padding(16.dp)
-            ) {
+            Box {
+                Image(
+                    bitmap = rememberRemoteImage(bannerUrl, maxEdge = 1280)
+                        ?: ImageBitmap.imageResource(R.drawable.game_banner),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(if (twoColumns) 2.2f else 16f / 9f)
+                )
                 if (largeText) {
-                    GameIcon(game.icon, Modifier.size(52.dp))
+                    GameIcon(game.icon, Modifier.padding(16.dp).size(52.dp))
                 } else {
                     Surface(
                         color = colors.surfaceContainerLow,
                         shape = MaterialTheme.shapes.large,
-                        modifier = Modifier.fillMaxWidth(.62f).wrapContentWidth(Alignment.Start)
+                        modifier = Modifier.padding(16.dp).fillMaxWidth(.62f).wrapContentWidth(Alignment.Start)
                     ) {
                         FrameworkStatus(ready, failed, Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
                     }

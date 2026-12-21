@@ -1,15 +1,13 @@
 package com.bepinex.android.update
 
 import android.content.Context
-import android.net.Uri
-import android.os.LocaleList
 import com.bepinex.android.BepInExLog
 import com.bepinex.android.settings.AppSettings
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
-import java.util.Locale
 
 object UpdateChecker {
 
@@ -81,7 +79,8 @@ object UpdateChecker {
         val urlApk: String,
         val urlLib: LibSource,
         val urlLibSym: LibSource,
-        val urlMarket: String
+        val urlMarket: String,
+        val urlGameBanner: String? = null
     )
 
     /** Parse [text](url) markdown links into pairs */
@@ -151,7 +150,8 @@ object UpdateChecker {
                 urlApk = urlApk,
                 urlLib = urlLib,
                 urlLibSym = urlLibSym,
-                urlMarket = urlMarket
+                urlMarket = urlMarket,
+                urlGameBanner = parseGameBannerUrl(json)
             )
         } catch (e: Exception) {
             BepInExLog.e("Failed to fetch info.json", e)
@@ -160,6 +160,16 @@ object UpdateChecker {
     }
 
     fun preferProxyMirrors(context: Context): Boolean = isChinese(context)
+
+    // A missing or invalid optional banner must not affect update or launch checks.
+    internal fun parseGameBannerUrl(json: JSONObject): String? {
+        val value = (json.opt("urlGameBanner") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val uri = runCatching { URI(value) }.getOrNull() ?: return null
+        return value.takeIf {
+            uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() &&
+                uri.rawUserInfo == null && (uri.port == -1 || uri.port in 1..65535)
+        }
+    }
 
     /**
      * Resolve the market API host from info.json `urlMarket.backed`.

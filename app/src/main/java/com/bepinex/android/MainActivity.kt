@@ -1194,6 +1194,7 @@ class MainActivity : ComponentActivity() {
                     isExtracting = isExtracting,
                     extractionStatus = extractionStatus,
                     extractionError = extractionError,
+                    gameBannerUrl = updateInfo?.urlGameBanner,
                     themeMode = themeMode,
                     language = language,
                     dynamicColor = dynamicColor,

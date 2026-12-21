@@ -169,6 +169,7 @@ fun BepInExNavHost(
     isExtracting: Boolean,
     extractionStatus: String,
     extractionError: String? = null,
+    gameBannerUrl: String? = null,
     // Settings state
     themeMode: AppSettings.ThemeMode,
     language: AppSettings.Language,
@@ -631,6 +632,7 @@ fun BepInExNavHost(
                     isExtracting = isExtracting,
                     extractionStatus = extractionStatus,
                     extractionError = extractionError,
+                    gameBannerUrl = gameBannerUrl,
                     activeModpackName = activeModpackName,
                     activeModpackEnabledCount = if (activeModpackName != null)
                         modpacks.find { it.name == activeModpackName }?.enabledModCount ?: 0 else 0,
