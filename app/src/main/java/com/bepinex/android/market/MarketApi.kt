@@ -6,6 +6,7 @@ import com.bepinex.android.update.UpdateChecker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -20,8 +21,11 @@ object MarketApi {
     private const val TAG_CACHE_FILE = "tags.json"
     private const val CACHE_MAX_AGE_MS = 30L * 60L * 1000L
 
-    @Volatile
-    private var memoryMods: List<MarketMod>? = null
+    private val catalog = MutableStateFlow<List<MarketMod>?>(null)
+    val mods: StateFlow<List<MarketMod>?> = catalog.asStateFlow()
+    private var memoryMods: List<MarketMod>?
+        get() = catalog.value
+        set(value) { catalog.value = value }
     @Volatile
     private var memoryCategories: List<MarketCategory>? = null
     @Volatile
@@ -33,8 +37,13 @@ object MarketApi {
     @Volatile
     private var tagsCachedAt = 0L
 
-    private val _statsRevision = MutableStateFlow(0)
-    val statsRevision: StateFlow<Int> = _statsRevision.asStateFlow()
+    // Show a stale disk snapshot while a refresh is in flight.
+    fun primeCache(context: Context) {
+        if (catalog.value != null) return
+        val savedAt = cacheFile(context).lastModified()
+        val cached = readCache(context) ?: return
+        if (catalog.compareAndSet(null, cached)) modsCachedAt = savedAt
+    }
 
     fun cachedMods(): List<MarketMod>? = memoryMods
 
@@ -153,8 +162,7 @@ object MarketApi {
         }?.takeIf { it.isBepInExFramework }
 
         if (remote != null) {
-            val current = memoryMods.orEmpty()
-            memoryMods = current.filterNot { it.id == remote.id } + remote
+            catalog.update { current -> current.orEmpty().filterNot { it.id == remote.id } + remote }
             return remote
         }
 
@@ -185,15 +193,16 @@ object MarketApi {
     }
 
     private fun bumpCachedCount(modId: String, view: Boolean = false, download: Boolean = false) {
-        val current = memoryMods ?: return
-        memoryMods = current.map { mod ->
-            if (mod.id != modId) mod
-            else mod.copy(
+        catalog.update { current ->
+            val index = current?.indexOfFirst { it.id == modId } ?: return@update current
+            if (index < 0) return@update current
+            val mod = current[index]
+            val changed = mod.copy(
                 viewCount = if (view) incrementCount(mod.viewCount) else mod.viewCount,
                 downloadCount = if (download) incrementCount(mod.downloadCount) else mod.downloadCount
             )
+            current.toMutableList().apply { this[index] = changed }
         }
-        _statsRevision.value++
     }
 
     private fun incrementCount(raw: String): String =

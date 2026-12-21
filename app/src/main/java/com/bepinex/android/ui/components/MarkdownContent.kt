@@ -1,7 +1,6 @@
 package com.bepinex.android.ui.components
 
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,8 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.LinkAnnotation
@@ -57,8 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 
 private sealed class MdBlock {
     data class Paragraph(val inlines: List<MdInline>) : MdBlock()
@@ -96,48 +91,82 @@ private data class MdPalette(
     val comment: Color
 )
 
-@Composable
-fun MarkdownContent(
-    markdown: String,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val blocks = remember(markdown) { parseMarkdown(markdown) }
-    val palette = MdPalette(
-        link = MaterialTheme.colorScheme.primary,
-        codeBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-        markBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-        keyword = MaterialTheme.colorScheme.primary,
-        string = MaterialTheme.colorScheme.tertiary,
-        comment = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    SelectionContainer(modifier = modifier) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            blocks.forEach { RenderBlock(it, palette) { url ->
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }
-            } }
+internal class MarkdownDocument private constructor(private val blocks: List<MdBlock>) {
+    val size: Int get() = blocks.size
+
+    @Composable
+    fun Block(index: Int) {
+        val context = LocalContext.current
+        val palette = MdPalette(
+            link = MaterialTheme.colorScheme.primary,
+            codeBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+            markBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+            keyword = MaterialTheme.colorScheme.primary,
+            string = MaterialTheme.colorScheme.tertiary,
+            comment = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        RenderBlock(blocks[index], palette) { url ->
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        }
+    }
+
+    companion object {
+        private val cache = object : LinkedHashMap<String, MarkdownDocument>(8, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MarkdownDocument>?) = size > 6
+        }
+
+        fun cached(text: String) = synchronized(cache) { cache[text] }
+
+        fun parse(text: String): MarkdownDocument {
+            cached(text)?.let { return it }
+            val doc = MarkdownDocument(parseMarkdown(text))
+            if (text.length <= 64 * 1024) synchronized(cache) { cache[text] = doc }
+            return doc
         }
     }
 }
 
+@Composable
+internal fun rememberMarkdownDocument(markdown: String): MarkdownDocument? {
+    var document by remember(markdown) { mutableStateOf(MarkdownDocument.cached(markdown)) }
+    if (document == null) {
+        LaunchedEffect(markdown) {
+            document = withContext(Dispatchers.Default) { MarkdownDocument.parse(markdown) }
+        }
+    }
+    return document
+}
+
+@Composable
+fun MarkdownContent(markdown: String, modifier: Modifier = Modifier) {
+    val document = rememberMarkdownDocument(markdown) ?: return
+    SelectionContainer(modifier = modifier) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            repeat(document.size) { document.Block(it) }
+        }
+    }
+}
+
+private val plainTextReplacements = listOf(
+    Regex("```[\\s\\S]*?```") to " ",
+    Regex("`([^`]+)`") to "$1",
+    Regex("!\\[[^\\]]*\\]\\([^)]*\\)") to " ",
+    Regex("\\[([^\\]]+)\\]\\([^)]*\\)") to "$1",
+    Regex("^#{1,6}\\s*", RegexOption.MULTILINE) to "",
+    Regex("^\\s{0,3}>\\s?", RegexOption.MULTILINE) to "",
+    Regex("^\\s*[-*+]\\s+(\\[[ xX]\\]\\s*)?", RegexOption.MULTILINE) to "",
+    Regex("^\\s*\\d+[.)]\\s+", RegexOption.MULTILINE) to "",
+    Regex("==([^=]+)==") to "$1",
+    Regex("</?mark>", RegexOption.IGNORE_CASE) to "",
+    Regex("(\\*\\*|__|\\*|_|~~|`)") to "",
+    Regex("\\s+") to " "
+)
+
 fun plainTextFromMarkdown(markdown: String): String {
     if (markdown.isBlank()) return ""
-    return markdown
-        .replace(Regex("```[\\s\\S]*?```"), " ")
-        .replace(Regex("`([^`]+)`"), "$1")
-        .replace(Regex("!\\[[^\\]]*\\]\\([^)]*\\)"), " ")
-        .replace(Regex("\\[([^\\]]+)\\]\\([^)]*\\)"), "$1")
-        .replace(Regex("^#{1,6}\\s*", RegexOption.MULTILINE), "")
-        .replace(Regex("^\\s{0,3}>\\s?", RegexOption.MULTILINE), "")
-        .replace(Regex("^\\s*[-*+]\\s+(\\[[ xX]\\]\\s*)?", RegexOption.MULTILINE), "")
-        .replace(Regex("^\\s*\\d+[.)]\\s+", RegexOption.MULTILINE), "")
-        .replace(Regex("==([^=]+)=="), "$1")
-        .replace(Regex("</?mark>", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("(\\*\\*|__|\\*|_|~~|`)"), "")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    return plainTextReplacements.fold(markdown) { text, (pattern, replacement) ->
+        pattern.replace(text, replacement)
+    }.trim()
 }
 
 @Composable
@@ -404,13 +433,10 @@ private fun MarkdownTable(
 
 @Composable
 private fun RemoteMarkdownImage(url: String, alt: String) {
-    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(url) {
-        bitmap = withContext(Dispatchers.IO) { loadRemoteBitmap(url) }
-    }
+    val bitmap = rememberRemoteImage(url, maxEdge = 1280)
     if (bitmap != null) {
         Image(
-            bitmap = bitmap!!,
+            bitmap = bitmap,
             contentDescription = alt,
             modifier = Modifier
                 .fillMaxWidth()
@@ -418,12 +444,12 @@ private fun RemoteMarkdownImage(url: String, alt: String) {
                 .clip(RoundedCornerShape(12.dp)),
             contentScale = ContentScale.FillWidth
         )
-    } else if (alt.isNotBlank()) {
+    } else {
         Text(
             text = alt,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 4.dp)
+            modifier = Modifier.fillMaxWidth().height(96.dp).padding(vertical = 4.dp)
         )
     }
 }
@@ -884,42 +910,5 @@ private fun keywordsFor(language: String): Set<String> {
         "lua" -> setOf("local", "function", "end", "then", "elseif", "repeat", "until", "and", "or", "not", "nil", "true", "false")
         "json" -> setOf("true", "false", "null")
         else -> generic
-    }
-}
-
-private fun sampleSize(width: Int, height: Int, maxEdge: Int): Int {
-    if (width <= 0 || height <= 0) return 1
-    var sample = 1
-    var edgeW = width
-    var edgeH = height
-    while (edgeW / 2 >= maxEdge || edgeH / 2 >= maxEdge) {
-        edgeW /= 2
-        edgeH /= 2
-        sample *= 2
-    }
-    return sample
-}
-
-private fun loadRemoteBitmap(url: String): ImageBitmap? {
-    var conn: HttpURLConnection? = null
-    return try {
-        conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8000
-            readTimeout = 8000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "PVZRH-Launcher/1.0")
-        }
-        if (conn.responseCode !in 200..299) return null
-        val bytes = conn.inputStream.use { it.readBytes() }
-        if (bytes.size > 8 * 1024 * 1024) return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val sample = sampleSize(bounds.outWidth, bounds.outHeight, 1280)
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
-    } catch (_: Exception) {
-        null
-    } finally {
-        conn?.disconnect()
     }
 }

@@ -1,6 +1,5 @@
 package com.bepinex.android.ui.screens
 
-import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -25,7 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -79,6 +79,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import com.bepinex.android.ui.components.rememberRemoteImage
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -91,7 +93,6 @@ import com.bepinex.android.settings.AppSettings
 import com.bepinex.android.market.MarketCategory
 import com.bepinex.android.market.MarketMod
 import com.bepinex.android.market.MarketTag
-import com.bepinex.android.ui.components.plainTextFromMarkdown
 import com.bepinex.android.ui.theme.GlassScrollToTopButton
 import com.bepinex.android.ui.theme.LocalBackdrop
 import com.bepinex.android.ui.theme.LocalLiquidGlass
@@ -104,170 +105,96 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.DecimalFormat
-import java.text.SimpleDateFormat
-import java.util.Locale
 import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MarketScreen(
+internal fun MarketScreen(
+    state: MarketBrowseState,
     onModClick: (String) -> Unit,
     gameVersion: String = ""
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val preferChinese = remember { AppSettings.isChineseUi(context) }
-    var mods by remember { mutableStateOf(MarketApi.cachedMods().orEmpty()) }
-    var categories by remember { mutableStateOf(MarketApi.cachedCategories().orEmpty()) }
-    var tags by remember { mutableStateOf(MarketApi.cachedTags().orEmpty()) }
-    var isLoading by remember { mutableStateOf(mods.isEmpty()) }
+    val catalog by MarketApi.mods.collectAsState()
+    val mods = catalog.orEmpty()
+    var categories by state::categories
+    var tags by state::tags
     var isRefreshing by remember { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
-    var searchExpanded by remember { mutableStateOf(MarketBrowseState.searchExpanded) }
-    var searchQuery by remember { mutableStateOf(MarketBrowseState.searchQuery) }
-    var filter by remember { mutableStateOf(MarketBrowseState.filter) }
-    var sort by remember { mutableStateOf(MarketBrowseState.sort) }
-    var selectedAuthor by remember { mutableStateOf(MarketBrowseState.selectedAuthor) }
-    var selectedCategoryId by remember { mutableStateOf(MarketBrowseState.selectedCategoryId) }
-    var selectedTagId by remember { mutableStateOf(MarketBrowseState.selectedTagId) }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(MarketFilter.All) }
+    var sort by rememberSaveable { mutableStateOf(MarketSort.Updated) }
+    var selectedAuthor by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedTagId by rememberSaveable { mutableStateOf<String?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
+    val listState = state.listState
     val showScrollToTop by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120
         }
     }
 
-    LaunchedEffect(filter, sort, searchQuery, searchExpanded, selectedAuthor, selectedCategoryId, selectedTagId) {
-        MarketBrowseState.filter = filter
-        MarketBrowseState.sort = sort
-        MarketBrowseState.searchQuery = searchQuery
-        MarketBrowseState.searchExpanded = searchExpanded
-        MarketBrowseState.selectedAuthor = selectedAuthor
-        MarketBrowseState.selectedCategoryId = selectedCategoryId
-        MarketBrowseState.selectedTagId = selectedTagId
-    }
-
-    fun loadMods(forceRefresh: Boolean) {
-        scope.launch {
-            if (forceRefresh) {
-                isRefreshing = true
-            } else if (mods.isEmpty()) {
-                isLoading = true
-            }
-            loadFailed = false
+    suspend fun loadMods(forceRefresh: Boolean) {
+        if (isRefreshing) return
+        isRefreshing = forceRefresh
+        loadFailed = false
+        try {
             val result = withContext(Dispatchers.IO) {
-                val loaded = MarketApi.loadMods(context, forceRefresh = forceRefresh)
-                val loadedCategories = MarketApi.loadCategories(context, forceRefresh = forceRefresh)
-                val loadedTags = MarketApi.loadTags(context, forceRefresh = forceRefresh)
-                Triple(loaded, loadedCategories, loadedTags)
-            }
-            val loadedMods = result.first
-            tags = result.third.ifEmpty {
-                loadedMods.orEmpty().flatMap { it.tags }
-                    .filter { it.name.isNotBlank() }
-                    .distinctBy { it.id.ifEmpty { it.name } }
-            }
-            categories = result.second.ifEmpty {
-                loadedMods.orEmpty()
-                    .mapNotNull { mod ->
+                if (!forceRefresh) MarketApi.primeCache(context)
+                val loaded = MarketApi.loadMods(context, forceRefresh)
+                val loadedCategories = MarketApi.loadCategories(context, forceRefresh).ifEmpty {
+                    loaded.orEmpty().mapNotNull { mod ->
                         val id = mod.categoryId.trim()
                         val name = mod.categoryName.trim()
-                        if (id.isEmpty() || name.isEmpty()) null
-                        else MarketCategory(id = id, name = name)
-                    }
-                    .distinctBy { it.id }
-            }
-            if (loadedMods == null) {
-                if (mods.isEmpty()) loadFailed = true
-                if (forceRefresh) {
-                    android.widget.Toast.makeText(
-                        context,
-                        context.getString(R.string.market_error),
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
+                        if (id.isEmpty() || name.isEmpty()) null else MarketCategory(id, name)
+                    }.distinctBy { it.id }
                 }
-            } else {
-                mods = loadedMods
-                loadFailed = false
+                val loadedTags = MarketApi.loadTags(context, forceRefresh).ifEmpty {
+                    loaded.orEmpty().flatMap { it.tags }.filter { it.name.isNotBlank() }
+                        .distinctBy { it.id.ifEmpty { it.name } }
+                }
+                Triple(loaded, loadedCategories, loadedTags)
             }
-            isLoading = false
+            categories = result.second
+            tags = result.third
+            loadFailed = result.first == null
+            if (forceRefresh && loadFailed) {
+                android.widget.Toast.makeText(context, R.string.market_error, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        } finally {
             isRefreshing = false
         }
     }
 
-    val statsRevision by MarketApi.statsRevision.collectAsState()
-    LaunchedEffect(Unit) { loadMods(forceRefresh = false) }
-    LaunchedEffect(statsRevision) {
-        MarketApi.cachedMods()?.let { mods = it }
-    }
-
-    val showingAuthorDirectory = filter == MarketFilter.Author && selectedAuthor == null
-    val unknownAuthor = stringResource(R.string.market_unknown_author)
-    val filteredMods = remember(
-        mods, searchQuery, filter, sort, selectedAuthor, selectedCategoryId, selectedTagId, preferChinese
-    ) {
-        val query = searchQuery.trim()
-        mods.asSequence()
-            .filter { mod ->
-                selectedCategoryId.isNullOrBlank() || mod.categoryId == selectedCategoryId
-            }
-            .filter { mod ->
-                selectedTagId.isNullOrBlank() ||
-                    filter == MarketFilter.Author ||
-                    mod.tags.any { it.id == selectedTagId || it.name == selectedTagId }
-            }
-            .filter { mod ->
-                when (filter) {
-                    MarketFilter.All -> true
-                    MarketFilter.Featured -> mod.isFeatured
-                    MarketFilter.Author ->
-                        selectedAuthor == null || mod.displayAuthor.trim() == selectedAuthor
-                }
-            }
-            .filter { mod ->
-                if (showingAuthorDirectory || query.isEmpty()) true
-                else mod.localizedName(preferChinese).contains(query, ignoreCase = true) ||
-                    mod.modName.contains(query, ignoreCase = true) ||
-                    mod.englishName.contains(query, ignoreCase = true) ||
-                    mod.displayAuthor.contains(query, ignoreCase = true) ||
-                    mod.modDescription.contains(query, ignoreCase = true)
-            }
-            .sortedWith(sort.comparator(preferChinese))
-            .toList()
-    }
-    val authorDirectory = remember(mods, searchQuery, unknownAuthor) {
-        val query = searchQuery.trim()
-        mods.groupBy { it.displayAuthor.trim() }
-            .map { (author, authorMods) -> author to authorMods.size }
-            .filter { (author, _) ->
-                val label = author.ifBlank { unknownAuthor }
-                query.isEmpty() || label.contains(query, ignoreCase = true)
-            }
-            .sortedWith(
-                compareBy<Pair<String, Int>> { it.first.isBlank() }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.first }
-            )
-    }
-    val browsing = searchQuery.isBlank() &&
-        filter == MarketFilter.All &&
-        sort == MarketSort.Updated &&
-        selectedCategoryId == null &&
-        selectedTagId == null
-    val featuredMods = remember(filteredMods, browsing) {
-        if (browsing) filteredMods.filter { it.isFeatured } else emptyList()
-    }
-    val glass = LocalLiquidGlass.current
-    val contentBackdrop = rememberLayerBackdrop()
-    val wallpaperBackdrop = LocalBackdrop.current
-    val refractBackdrop = rememberCombinedBackdrop(
-        wallpaperBackdrop ?: contentBackdrop,
-        contentBackdrop
+    LaunchedEffect(state) { loadMods(forceRefresh = false) }
+    val query = MarketQuery(
+        searchQuery.trim(), filter, sort, selectedAuthor, selectedCategoryId, selectedTagId,
+        preferChinese, stringResource(R.string.market_unknown_author), remember { TimeZone.getDefault().id }
     )
-    val showMarketBars = !(isLoading && mods.isEmpty()) && !(loadFailed && mods.isEmpty())
+    LaunchedEffect(catalog, query, state) {
+        val source = catalog ?: return@LaunchedEffect
+        val previous = state.listing
+        if (previous?.source === source && previous.query == query) return@LaunchedEffect
+        val next = withContext(Dispatchers.Default) { marketListing(source, query, previous) }
+        if (MarketApi.cachedMods() === source) state.listing = next
+    }
+    val listing = state.listing
+    val isLoading = listing == null && !loadFailed
+    val shown = listing?.query ?: query
+    val showingAuthorDirectory = shown.authorsOnly
+    val filteredMods = listing?.rows.orEmpty()
+    val authorDirectory = listing?.authors.orEmpty()
+    val browsing = shown.browsing
+    val featuredMods = listing?.featured.orEmpty()
+    val glass = LocalLiquidGlass.current
+    val contentBackdrop = if (glass) rememberLayerBackdrop() else null
+    val refractBackdrop = contentBackdrop?.let { rememberCombinedBackdrop(LocalBackdrop.current ?: it, it) }
+    val showMarketBars = !(isLoading) && !(loadFailed && mods.isEmpty())
     val marketBars: @Composable () -> Unit = {
         MarketFilterBar(
             filter = filter,
@@ -406,13 +333,13 @@ fun MarketScreen(
             Box(Modifier.fillMaxSize()) {
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
-                onRefresh = { loadMods(forceRefresh = true) },
+                onRefresh = { scope.launch { loadMods(forceRefresh = true) } },
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (glass) Modifier.layerBackdrop(contentBackdrop) else Modifier)
+                    .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier)
             ) {
             when {
-                isLoading && mods.isEmpty() -> {
+                isLoading -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
@@ -426,7 +353,7 @@ fun MarketScreen(
                                 style = MaterialTheme.typography.bodyLarge
                             )
                             Spacer(Modifier.height(12.dp))
-                            TextButton(onClick = { loadMods(forceRefresh = true) }) {
+                            TextButton(onClick = { scope.launch { loadMods(forceRefresh = true) } }) {
                                 Text(stringResource(R.string.market_retry))
                             }
                         }
@@ -477,7 +404,8 @@ fun MarketScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        items(featuredMods, key = { it.id }) { mod ->
+                                        items(featuredMods, key = { it.id }) { row ->
+                                            val mod = row.mod
                                             MarketHotCard(
                                                 mod = mod,
                                                 preferChinese = preferChinese,
@@ -489,10 +417,10 @@ fun MarketScreen(
                                 }
                             }
 
-                            if (filter == MarketFilter.Author && selectedAuthor != null) {
+                            if (shown.filter == MarketFilter.Author && shown.author != null) {
                                 item(key = "author-back") {
                                     MarketAuthorModsHeader(
-                                        author = selectedAuthor!!,
+                                        author = shown.author,
                                         count = filteredMods.size,
                                         onBack = { selectedAuthor = null }
                                     )
@@ -510,9 +438,10 @@ fun MarketScreen(
                                 }
                             }
 
-                            items(filteredMods, key = { it.id }) { mod ->
+                            items(filteredMods, key = { it.id }, contentType = { "mod" }) { row ->
+                                val mod = row.mod
                                 MarketModCard(
-                                    mod = mod,
+                                    row = row,
                                     preferChinese = preferChinese,
                                     gameVersion = gameVersion,
                                     onClick = { onModClick(mod.id) },
@@ -527,7 +456,7 @@ fun MarketScreen(
             GlassScrollToTopButton(
                 visible = showScrollToTop,
                 onClick = { scope.launch { listState.animateScrollToItem(0) } },
-                backdrop = if (glass) refractBackdrop else null,
+                backdrop = refractBackdrop,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 20.dp, bottom = 16.dp)
@@ -537,42 +466,10 @@ fun MarketScreen(
     }
 }
 
-private object MarketBrowseState {
-    var filter: MarketFilter = MarketFilter.All
-    var sort: MarketSort = MarketSort.Updated
-    var searchQuery: String = ""
-    var searchExpanded: Boolean = false
-    var selectedAuthor: String? = null
-    var selectedCategoryId: String? = null
-    var selectedTagId: String? = null
-}
-
-private enum class MarketFilter(val labelRes: Int) {
-    All(R.string.market_filter_all),
-    Featured(R.string.market_filter_featured),
-    Author(R.string.market_filter_author)
-}
-
-private enum class MarketSort(val labelRes: Int) {
-    Updated(R.string.market_sort_updated),
-    Created(R.string.market_sort_created),
-    Downloads(R.string.market_sort_downloads),
-    Views(R.string.market_sort_views),
-    Name(R.string.market_sort_name);
-
-    fun comparator(preferChinese: Boolean = true): Comparator<MarketMod> = when (this) {
-        Updated -> compareByDescending<MarketMod> { parseMarketTime(it.timestamp) ?: 0L }
-            .thenBy { it.id }
-        Created -> compareByDescending<MarketMod> { parseMarketTime(it.createdAt) ?: 0L }
-            .thenBy { it.id }
-        Downloads -> compareByDescending<MarketMod> { it.downloadCount.toLongOrNull() ?: 0L }
-            .thenBy { it.id }
-        Views -> compareByDescending<MarketMod> { it.viewCount.toLongOrNull() ?: 0L }
-            .thenBy { it.id }
-        Name -> compareBy<MarketMod, String>(String.CASE_INSENSITIVE_ORDER) {
-            it.localizedName(preferChinese)
-        }.thenBy { it.id }
-    }
+internal class MarketBrowseState(val listState: LazyListState) {
+    var listing by mutableStateOf<MarketListing?>(null)
+    var categories by mutableStateOf(MarketApi.cachedCategories().orEmpty())
+    var tags by mutableStateOf(MarketApi.cachedTags().orEmpty())
 }
 
 @Composable
@@ -862,14 +759,6 @@ private fun MarketSectionHeader(
     }
 }
 
-private const val ListDescriptionMaxChars = 36
-
-private fun ellipsizeDescription(text: String, maxChars: Int): String {
-    val collapsed = plainTextFromMarkdown(text).ifBlank { text.trim() }.replace(Regex("\\s+"), " ")
-    if (collapsed.length <= maxChars) return collapsed
-    return collapsed.take(maxChars).trimEnd() + "..."
-}
-
 @Composable
 private fun MarketHotCard(
     mod: MarketMod,
@@ -932,12 +821,13 @@ private fun MarketHotCard(
 
 @Composable
 private fun MarketModCard(
-    mod: MarketMod,
+    row: MarketRow,
     preferChinese: Boolean,
     gameVersion: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val mod = row.mod
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -1002,7 +892,7 @@ private fun MarketModCard(
                     Spacer(Modifier.height(4.dp))
                     MarketApiTagRow(tags = mod.tags, maxCount = 3)
                 }
-                val description = ellipsizeDescription(mod.modDescription, ListDescriptionMaxChars)
+                val description = row.summary
                 if (description.isNotBlank()) {
                     Text(
                         text = description,
@@ -1035,7 +925,7 @@ private fun MarketModCard(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = relativeTimeLabel(mod.timestamp),
+                        text = relativeTimeLabel(mod.timestamp, row.updated),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1172,31 +1062,24 @@ internal fun MarketTagChip(mod: MarketMod) {
 
 private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
+private object LauncherIcon {
+    @Volatile private var icon: ImageBitmap? = null
+
+    fun get(context: android.content.Context): ImageBitmap = icon ?: synchronized(this) {
+        icon ?: context.applicationInfo.loadIcon(context.packageManager).toBitmap().asImageBitmap().also { icon = it }
+    }
+}
+
 @Composable
 internal fun ModIcon(
     url: String?,
     name: String,
     modifier: Modifier = Modifier
 ) {
-    var bitmap by remember(url) { mutableStateOf(url?.let { MarketIconCache.get(it) }) }
-
-    LaunchedEffect(url) {
-        val target = url?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        if (bitmap != null) return@LaunchedEffect
-        val loaded = withContext(Dispatchers.IO) { loadRemoteBitmap(target) }
-        if (loaded != null) {
-            MarketIconCache.put(target, loaded)
-            bitmap = loaded
-        }
-    }
-
+    val size = with(LocalDensity.current) { 76.dp.roundToPx() }
+    val bitmap = rememberRemoteImage(url, size)
     val context = LocalContext.current
-    val fallbackIcon = remember(context) {
-        context.packageManager
-            .getApplicationIcon(context.packageName)
-            .toBitmap()
-            .asImageBitmap()
-    }
+    val fallbackIcon = remember(context) { LauncherIcon.get(context) }
     Surface(
         modifier = modifier.clip(RoundedCornerShape(14.dp)),
         shape = RoundedCornerShape(14.dp),
@@ -1214,7 +1097,12 @@ internal fun ModIcon(
 
 @Composable
 internal fun relativeTimeLabel(raw: String): String {
-    val parsed = remember(raw) { parseMarketTime(raw) } ?: return raw.take(10).ifBlank { raw }
+    return relativeTimeLabel(raw, remember(raw) { MarketDates().parse(raw) })
+}
+
+@Composable
+private fun relativeTimeLabel(raw: String, parsed: Long?): String {
+    if (parsed == null) return raw.take(10).ifBlank { raw }
     val minutes = ((System.currentTimeMillis() - parsed) / 60_000L).toInt().coerceAtLeast(0)
     return when {
         minutes < 1 -> stringResource(R.string.market_time_just_now)
@@ -1227,55 +1115,4 @@ internal fun relativeTimeLabel(raw: String): String {
 internal fun formatDownloadCount(raw: String): String {
     val number = raw.toLongOrNull() ?: return raw.ifBlank { "0" }
     return DecimalFormat("#,###").format(number)
-}
-
-private fun parseMarketTime(raw: String): Long? {
-    if (raw.isBlank()) return null
-    val patterns = arrayOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss")
-    for (pattern in patterns) {
-        val parsed = runCatching {
-            SimpleDateFormat(pattern, Locale.US).apply {
-                timeZone = TimeZone.getDefault()
-                isLenient = false
-            }.parse(raw.take(19))?.time
-        }.getOrNull()
-        if (parsed != null) return parsed
-    }
-    return null
-}
-
-internal object MarketIconCache {
-    private const val MAX_ENTRIES = 64
-    private val cache = object : LinkedHashMap<String, ImageBitmap>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean =
-            size > MAX_ENTRIES
-    }
-
-    @Synchronized
-    fun get(url: String): ImageBitmap? = cache[url]
-
-    @Synchronized
-    fun put(url: String, bitmap: ImageBitmap) {
-        cache[url] = bitmap
-    }
-}
-
-private fun loadRemoteBitmap(url: String): ImageBitmap? {
-    var conn: HttpURLConnection? = null
-    return try {
-        conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8000
-            readTimeout = 8000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "PVZRH-Launcher/1.0")
-        }
-        if (conn.responseCode !in 200..299) return null
-        conn.inputStream.use { stream ->
-            BitmapFactory.decodeStream(stream)?.asImageBitmap()
-        }
-    } catch (_: Exception) {
-        null
-    } finally {
-        conn?.disconnect()
-    }
 }

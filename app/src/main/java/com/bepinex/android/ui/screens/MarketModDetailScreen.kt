@@ -34,9 +34,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -87,6 +87,8 @@ import com.bepinex.android.modpack.PeekedModpackInfo
 import com.bepinex.android.settings.AppSettings
 import com.bepinex.android.shortcut.ModpackShortcutHelper
 import com.bepinex.android.ui.components.MarkdownContent
+import com.bepinex.android.ui.components.MarkdownDocument
+import com.bepinex.android.ui.components.rememberMarkdownDocument
 import com.bepinex.android.ui.theme.GlassAlertDialog
 import com.bepinex.android.ui.theme.glassContainerColor
 import com.bepinex.android.ui.theme.glassSurface
@@ -423,60 +425,78 @@ fun MarketModDetailScreen(
                 }
                 val visibleTab = if (tab in tabs) tab else MarketDetailTab.Info
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .verticalScroll(rememberScrollState())
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    MarketDetailHeroCard(
-                        item = item,
-                        preferChinese = preferChinese,
-                        gameVersion = gameVersion,
-                        primaryUrl = primaryUrl,
-                        installEnabled = !installBusy,
-                        onInstall = { url ->
-                            if (item.isDirectInstallUrl(url)) {
-                                startDirectInstall(url)
-                            } else {
-                                openDownload(url)
-                            }
-                        }
-                    )
+                val document = if (visibleTab == MarketDetailTab.Info) {
+                    rememberMarkdownDocument(item.modDescription)
+                } else null
+                SelectionContainer {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().padding(padding).navigationBarsPadding()
+                            .padding(horizontal = 16.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 32.dp)
+                    ) {
+                        item(key = "hero") {
+                            DisableSelection {
+                                Column {
+                                    MarketDetailHeroCard(
+                                        item = item,
+                                        preferChinese = preferChinese,
+                                        gameVersion = gameVersion,
+                                        primaryUrl = primaryUrl,
+                                        installEnabled = !installBusy,
+                                        onInstall = { url ->
+                                            if (item.isDirectInstallUrl(url)) {
+                                                startDirectInstall(url)
+                                            } else {
+                                                openDownload(url)
+                                            }
+                                        }
+                                    )
 
-                    Spacer(Modifier.height(12.dp))
+                                    Spacer(Modifier.height(12.dp))
 
-                    MarketDetailTabBar(
-                        tabs = tabs,
-                        selected = visibleTab,
-                        onSelect = { tab = it }
-                    )
+                                    MarketDetailTabBar(
+                                        tabs = tabs,
+                                        selected = visibleTab,
+                                        onSelect = { tab = it }
+                                    )
 
-                    Spacer(Modifier.height(12.dp))
-
-                    when (visibleTab) {
-                        MarketDetailTab.Info -> MarketInfoTab(
-                            item = item,
-                            onOpenVideo = { openUrl(item.videoUrl) }
-                        )
-                        MarketDetailTab.Download -> MarketDownloadTab(
-                            item = item,
-                            primaryUrl = primaryUrl,
-                            installEnabled = !installBusy,
-                            onDownload = { url ->
-                                if (item.isDirectInstallUrl(url)) {
-                                    startDirectInstall(url)
-                                } else {
-                                    openDownload(url)
+                                    Spacer(Modifier.height(12.dp))
                                 }
                             }
-                        )
-                        MarketDetailTab.Source -> MarketSourceTab(item, onOpenUrl = { openUrl(it) })
+                        }
+                        when (visibleTab) {
+                            MarketDetailTab.Info -> {
+                                val count = document?.size?.coerceAtLeast(1) ?: 1
+                                items(count, contentType = { "description" }) { index ->
+                                    MarketDescriptionBlock(document, index, count)
+                                }
+                                if (document != null) {
+                                    item(key = "metadata") {
+                                        Column {
+                                            MarketMetadata(item, onOpenVideo = { openUrl(item.videoUrl) })
+                                        }
+                                    }
+                                }
+                            }
+                            MarketDetailTab.Download -> item(key = "download") {
+                                MarketDownloadTab(
+                                    item = item,
+                                    primaryUrl = primaryUrl,
+                                    installEnabled = !installBusy,
+                                    onDownload = { url ->
+                                        if (item.isDirectInstallUrl(url)) {
+                                            startDirectInstall(url)
+                                        } else {
+                                            openDownload(url)
+                                        }
+                                    }
+                                )
+                            }
+                            MarketDetailTab.Source -> item(key = "source") {
+                                MarketSourceTab(item, onOpenUrl = { openUrl(it) })
+                            }
+                        }
                     }
-
-                    Spacer(Modifier.height(24.dp))
                 }
             }
         }
@@ -837,31 +857,36 @@ private fun MarketDetailTabBar(
 }
 
 @Composable
-private fun MarketInfoTab(
-    item: MarketMod,
-    onOpenVideo: () -> Unit
-) {
+private fun MarketDescriptionBlock(document: MarkdownDocument?, index: Int, count: Int) {
+    val top = if (index == 0) 18.dp else 0.dp
+    val bottom = if (index == count - 1) 18.dp else 0.dp
+    val shape = RoundedCornerShape(top, top, bottom, bottom)
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(MarketCardShape),
-        shape = MarketCardShape,
+        modifier = Modifier.fillMaxWidth().glassSurface(shape),
+        shape = shape,
         colors = marketCardColors(),
         elevation = marketCardElevation()
     ) {
-        Box(modifier = Modifier.padding(16.dp)) {
-            if (item.modDescription.isBlank()) {
-                Text(
+        Box(Modifier.padding(
+            start = 16.dp, end = 16.dp,
+            top = if (index == 0) 16.dp else 0.dp,
+            bottom = if (index == count - 1) 16.dp else 0.dp
+        )) {
+            when {
+                document == null -> Spacer(Modifier.height(64.dp))
+                document.size == 0 -> Text(
                     text = stringResource(R.string.market_no_description),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            } else {
-                MarkdownContent(markdown = item.modDescription)
+                else -> document.Block(index)
             }
         }
     }
+}
 
+@Composable
+private fun MarketMetadata(item: MarketMod, onOpenVideo: () -> Unit) {
     Spacer(Modifier.height(12.dp))
 
     Card(

@@ -483,6 +483,8 @@ fun BepInExNavHost(
 
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 4 })
 
+    val marketListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val marketState = remember(marketListState) { MarketBrowseState(marketListState) }
     val configuration = LocalConfiguration.current
     val isTablet = configuration.screenWidthDp >= 600
     val density = LocalDensity.current
@@ -811,6 +813,7 @@ fun BepInExNavHost(
                             }
                             2 -> {
                                 MarketScreen(
+                                    state = marketState,
                                     onModClick = { modId ->
                                         navController.navigate(NavRoutes.marketModDetail(modId))
                                     },
