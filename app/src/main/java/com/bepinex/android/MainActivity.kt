@@ -715,7 +715,7 @@ class MainActivity : ComponentActivity() {
                 capturedLogcat + "\n" + dumpGameLogcat(), pid, "${this.packageName}:game", started
             ).lines().distinct().joinToString("\n")
             val unityRequestedExit = exitRecord?.let {
-                GameDiagnosticSession.matchesUnityExit(session, it.pid, it.timestamp)
+                GameDiagnosticSession.matchesUnityExit(session, it.pid, it.timestamp, logcatText)
             } == true
             val diagnosis = CrashDiagnosis.analyze(
                 javaCrash, logcatText, exitRecord?.reasonLabel, exitRecord?.status ?: 0, unityRequestedExit

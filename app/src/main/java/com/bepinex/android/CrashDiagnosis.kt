@@ -26,6 +26,26 @@ object CrashDiagnosis {
     private val nativeSignal = Regex("(?:Fatal )?signal\\s+\\d+\\s+\\(SIG\\w+\\)[^\\n]*", RegexOption.IGNORE_CASE)
     private val nativeFrame = Regex("#\\d+\\s+pc\\s+[0-9a-fA-F]+\\s+.*")
 
+    // Some Android builds report Unity's deliberate self-kill as SIGNALED/9.
+    // Accept only our allow branch or a Process stack explicitly identifying UnityPlayer.kill.
+    private val allowedKill = Regex("""UnityPlayer\.kill\(\) allowed after \d+ms -- letting process exit""")
+    private val unitySelfKill = Regex(
+        """^Quit itself,\s+Pid:\s*(\d+)\s+StackTrace:\s*com\.unity3d\.player\.UnityPlayer\.kill(?=[:(\s])"""
+    )
+
+    internal fun hasUnityExitLog(logcat: String, pid: Int, window: LongRange): Boolean =
+        logcat.lineSequence().any { line ->
+            if ("UnityPlayer.kill" !in line) return@any false
+            val (time, sourcePid, tag, text) = epochLine.matchEntire(line)?.destructured ?: return@any false
+            val timestamp = time.toDoubleOrNull()?.times(1000)?.toLong() ?: return@any false
+            if (sourcePid.toIntOrNull() != pid || timestamp !in window) return@any false
+            when (tag.trim()) {
+                "BepInEx" -> allowedKill.matches(text.trim())
+                "Process" -> unitySelfKill.find(text.trim())?.groupValues?.get(1)?.toIntOrNull() == pid
+                else -> false
+            }
+        }
+
     fun analyze(
         javaCrash: String,
         logcat: String,

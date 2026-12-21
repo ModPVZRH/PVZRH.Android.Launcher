@@ -116,6 +116,61 @@ class CrashDiagnosisTest {
         assertFalse(GameDiagnosticSession.matchesUnityExit(session, 123, 10_002L))
     }
 
+    private val exitSession = Properties().apply {
+        setProperty("pid", "123")
+        setProperty("startedAt", "1700000000000")
+    }
+    private val exitedAt = 1700000120238L
+    private val allowed = "1700000120.060 123 123 I BepInEx : UnityPlayer.kill() allowed after 118437ms -- letting process exit"
+    private val quitting = "1700000120.061 123 123 I Process : Quit itself,  Pid:123  " +
+        "StackTrace:com.unity3d.player.UnityPlayer.kill:4 com.unity3d.player.UnityPlayer.destroy:94"
+    private val sent = "1700000120.061 123 123 I Process : Sending signal. PID: 123 SIG: 9"
+
+    @Test fun menuExitSurvivesMissingMarkerAndDroppedLogLines() {
+        for (text in listOf("$allowed\n$quitting\n$sent", allowed, quitting)) {
+            val log = CrashDiagnosis.selectSessionLogcat(text, 123, "launcher:game", 1700000000000L)
+            val requested = GameDiagnosticSession.matchesUnityExit(exitSession, 123, exitedAt, log)
+            assertTrue(requested)
+            val result = CrashDiagnosis.analyze("", log, "SIGNALED", 9, requested)
+            assertEquals(CrashDiagnosis.Kind.UNKNOWN, result.kind)
+        }
+    }
+
+    @Test fun onlyFreshUnityExitEvidenceFromTheSameGamePidIsAccepted() {
+        listOf(
+            sent, "exit_self_123_10000",
+            allowed.replace("123 123", "124 124"),
+            quitting.replace("Pid:123", "Pid:1234"),
+            quitting.replace("UnityPlayer.kill", "OtherPlayer.kill"),
+            allowed.replace("BepInEx", "OtherTag"),
+            allowed.replace("allowed", "intercepted"),
+            allowed.replace("1700000120.060", "1700000115.237"),
+            allowed.replace("1700000120.060", "1700000120.239"),
+            allowed.substringAfter("BepInEx : ")
+        ).forEach {
+            assertFalse(it, GameDiagnosticSession.matchesUnityExit(exitSession, 123, exitedAt, it))
+        }
+        assertFalse(GameDiagnosticSession.matchesUnityExit(exitSession, 124, exitedAt, allowed))
+        exitSession.setProperty("startedAt", "1700000120062")
+        assertFalse(GameDiagnosticSession.matchesUnityExit(exitSession, 123, exitedAt, quitting))
+    }
+
+    @Test fun fallbackNeverHidesFatalEvidenceOrUnrelatedProcessExits() {
+        val requested = GameDiagnosticSession.matchesUnityExit(exitSession, 123, exitedAt, allowed)
+        assertTrue(requested)
+        val cases = listOf(
+            "FATAL EXCEPTION: main" to CrashDiagnosis.Kind.JAVA,
+            "Unhandled exception. System.InvalidOperationException: exit" to CrashDiagnosis.Kind.MANAGED,
+            "Fatal signal 11 (SIGSEGV)" to CrashDiagnosis.Kind.NATIVE
+        )
+        for ((line, kind) in cases) {
+            assertEquals(kind, CrashDiagnosis.analyze("", "$allowed\n$line", "SIGNALED", 9, requested).kind)
+        }
+        assertEquals(CrashDiagnosis.Kind.SIGNAL, CrashDiagnosis.analyze("", allowed, "SIGNALED", 15, requested).kind)
+        assertEquals(CrashDiagnosis.Kind.ANR, CrashDiagnosis.analyze("", allowed, "ANR", 9, requested).kind)
+        assertEquals(CrashDiagnosis.Kind.LOW_MEMORY, CrashDiagnosis.analyze("", allowed, "LOW_MEMORY", 9, requested).kind)
+    }
+
     @Test fun logcatFilteringRejectsOldSessionsOtherProcessesAndOtherTombstones() {
         val log = """
             1700000000.000 123 123 F libc: Fatal signal 6 (SIGABRT)

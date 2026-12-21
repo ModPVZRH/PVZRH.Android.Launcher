@@ -170,11 +170,14 @@ object GameDiagnosticSession {
         }.onFailure { BepInExLog.w("Could not record Unity exit: ${it.message}") }
     }
 
-    fun matchesUnityExit(session: Properties, pid: Int, exitedAt: Long): Boolean {
+    fun matchesUnityExit(session: Properties, pid: Int, exitedAt: Long, logcat: String = ""): Boolean {
         val startedAt = session.getProperty("startedAt")?.toLongOrNull() ?: return false
-        val unityExitAt = session.getProperty(UNITY_EXIT_AT)?.toLongOrNull() ?: return false
-        return pid > 0 && session.getProperty("pid")?.toIntOrNull() == pid &&
-            unityExitAt >= startedAt && exitedAt - unityExitAt in 0L..UNITY_EXIT_WINDOW_MS
+        if (pid <= 0 || session.getProperty("pid")?.toIntOrNull() != pid || exitedAt < startedAt) return false
+        val window = maxOf(startedAt, exitedAt - UNITY_EXIT_WINDOW_MS)..exitedAt
+        val marker = session.getProperty(UNITY_EXIT_AT)?.toLongOrNull()
+        if (marker != null && marker in window) return true
+        // The game can terminate before the sidecar reaches external storage.
+        return CrashDiagnosis.hasUnityExitLog(logcat, pid, window)
     }
 
     fun read(packageName: String): Properties = Properties().apply {

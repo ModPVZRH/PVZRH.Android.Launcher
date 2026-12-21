@@ -21,6 +21,22 @@ PID 的日志。突然终止可能只留下上一个检查点。详见[启动指
 每个 logcat 分片上限 4 MiB，保留当前及上一分片；原因报告读取有界尾部，
 导出的 sidecar 文件保留更长上下文。
 
+## 游戏菜单退出
+
+部分机型上，从游戏菜单退出时 Unity 会主动向自己的进程发送 SIGKILL，Android 也会把这次
+退出记录为 `SIGNALED / 9`。只有会话 PID 与系统退出记录一致、且存在本次会话结束前
+5 秒内的 Unity 退出证据时，启动器才跳过仅由该信号触发的异常提示。
+
+优先读取会话内的 `unityExitAt`。若标记缺失或时间不符，检查带时间戳和 PID 的 logcat，
+只接受启动器确认允许 Unity 退出的记录，或系统 `Process` 记录中明确来自
+`UnityPlayer.kill` 的同 PID 自退出调用栈。单独出现 `Sending signal`、`exit_self`、
+Hook 安装日志、被拦截的退出调用或其他进程的日志都不足以忽略异常。
+
+即使检测到 Unity 退出，仍会报告 Java、托管或原生致命异常、其他终止信号、ANR 和低内存退出。
+正常退出不会覆盖或清除已有的 `crash-report.txt`。判断是否产生新报告时请核对会话和文件更新时间。
+
+## 系统退出记录
+
 Android 11 起可以查询系统退出记录。Android 12 起系统可能提供原生 tombstone，
 其格式是二进制 protobuf，导出为 ZIP 根目录的 `native-<时间>-<PID>.pb`，
 供开发者使用 Android tombstone 工具进一步解析。系统 trace 最多读取 512 KiB；
