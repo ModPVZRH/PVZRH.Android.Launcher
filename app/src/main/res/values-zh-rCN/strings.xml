@@ -208,6 +208,9 @@
     <string name="settings_section_appearance">外观</string>
     <string name="settings_section_ingame">游戏内</string>
     <string name="settings_section_maintenance">维护</string>
+    <string name="settings_reset_toast_hooks">重置消息提示兼容模式</string>
+    <string name="settings_reset_toast_hooks_desc">如果启动崩溃后自动停用了 Toast Hook，下次启动时重新尝试。</string>
+    <string name="settings_reset_toast_hooks_failed">无法重置消息提示兼容模式。</string>
     <string name="settings_section_saves">存档数据</string>
     <string name="settings_import_saves">导入存档</string>
     <string name="settings_import_saves_desc">从原版游戏导入存档数据。出现提示时，请选择 Android/data/&lt;package&gt;/files/ 目录。</string>
@@ -607,6 +610,8 @@
     <string name="bootstrap_status_installing_hooks">正在安装 Hook…</string>
     <string name="bootstrap_status_launching">正在启动游戏…</string>
     <string name="bootstrap_status_error">启动失败</string>
+    <string name="bootstrap_missing_metadata">游戏数据和安装包中均未找到有效的 global-metadata.dat，请检查游戏版本和安装包是否完整。</string>
+    <string name="bootstrap_missing_custom_metadata">自定义元数据文件缺失或为空，请检查 BepInEx.cfg 中的 GlobalMetadataPath（%1$s）。</string>
     <string name="bootstrap_download_progress">%1$d%% (%2$s / %3$s)</string>
     <string name="runtime_operation_failed">整合包状态更新失败，请重试。</string>
 </resources>
