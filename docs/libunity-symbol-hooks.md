@@ -36,7 +36,9 @@ Using the game's original libunity continues to skip these optional hooks.
 
 ## Regression checks
 
-Configure a separate Android ARM64 CMake build with `-DFUSION_BUILD_TESTS=ON`.
+Configure a separate Android ARM64 CMake build with `-DFUSION_BUILD_TESTS=ON`
+and `-DDOBBY_TEST_LIBRARY=<absolute path to the testing libdobby.so>`.
+See [the native test setup](native-crash-fixes.md#short-il2cpp-methods).
 Build `elf_symbol_test`, `libunity_hook_test`, `unity_symbol_fixture` and
 `unity_symbol_fixture_no_path`. These test targets are not packaged in the APK.
 
@@ -47,7 +49,8 @@ missing/ambiguous/undefined/non-function symbols, malformed note/string/symbol
 tables, invalid executable ranges, wrong architecture and truncated files.
 
 For the Hook integration test, place the executable, both fixture libraries and
-the production `libdobby.so` in a temporary device directory. Copy each fixture
+the same testing `libdobby.so` in a temporary device directory. Include
+`libc++_shared.so` for a shared C++ runtime build. Copy each fixture
 to its companion filename (`libunity_symbol_fixture.sym.so` and
 `libunity_symbol_fixture_no_path.sym.so`), then run:
 

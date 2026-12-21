@@ -12,7 +12,11 @@ ZIP 中的 `game-sidecar/<游戏包名>/crash-report.txt` 包含原因摘要、�
 - Android 提供的进程退出原因、PID、描述、PSS/RSS（KB）及 ANR 等系统记录。
 - 游戏/启动器版本、整合包、设备、启动时可用内存和启动阶段日志。
 
-`launcher-session.txt` 记录当前启动会话；诊断按启动时间和 PID 过滤 logcat。
+`launcher-session.txt` 记录当前启动会话。诊断按启动时间和 PID 过滤 logcat。
+`sessionId` 区分两次启动，`source` 区分主界面和快捷方式。排查启动失败时，先看
+`lastCompleted`、`failedStage` 和 `bootstrapFailed`，再对照原生阶段的 `.status` 和同一
+PID 的日志。突然终止可能只留下上一个检查点。详见[启动指标说明](optimization-results.zh-CN.md#如何读启动记录)。
+
 游戏进程持续采集所有日志标签，覆盖 Fusion、LibMain、Dobby、CoreCLR 和模组输出。
 每个 logcat 分片上限 4 MiB，保留当前及上一分片；原因报告读取有界尾部，
 导出的 sidecar 文件保留更长上下文。

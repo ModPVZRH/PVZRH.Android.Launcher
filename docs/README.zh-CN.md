@@ -34,6 +34,7 @@ HayashiUme · Gaoshu · NextBep
 
 ## 指南
 
+- [启动优化与真机测试](optimization-results.zh-CN.md) — 查看分段计时、缓存恢复和构建校验方法
 - [贡献指南](CONTRIBUTING.md) — 如何参与项目贡献
 - [翻译指南](TRANSLATING.md) — 帮助将启动器翻译成你的语言
 - [故障排查](https://modpvzrh.github.io/zh/troubleshooting) — 常见问题与解决方案
