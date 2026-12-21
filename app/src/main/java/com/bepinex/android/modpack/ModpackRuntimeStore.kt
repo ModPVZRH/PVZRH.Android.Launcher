@@ -1,5 +1,6 @@
 package com.bepinex.android.modpack
 
+import com.bepinex.android.UnityLibraryConfig
 import com.bepinex.android.hex
 import com.bepinex.android.sha256
 import java.security.MessageDigest
@@ -36,12 +37,28 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
         if (marker.isFile) readProperties(marker).getProperty("owner").orEmpty().ifEmpty { null }
         else fallback
 
+    fun disableUnityDownload(session: String) {
+        val state = readProperties(marker)
+        check(state.getProperty("session") == session) { "Stale Unity library request" }
+        val config = UnityLibraryConfig(File(runtime, "config/BepInEx.cfg"))
+        if (config.source.isEmpty()) return
+        // Persist the undo record first. The next deployment also calls save() after a crash.
+        state.setProperty("unity.original", config.originalLine)
+        writeProperties(marker, state)
+        config.disable()
+    }
+
     fun save(expectedOwner: String?, expectedSession: String? = null) {
         val state = if (marker.isFile) readProperties(marker) else null
         if (expectedSession != null && state?.getProperty("session") != expectedSession) return
         val actual = owner(expectedOwner)
         if (actual != expectedOwner) return
         if (!marker.isFile && !File(runtime, "config").isDirectory) return
+        state?.getProperty("unity.original")?.let {
+            UnityLibraryConfig(File(runtime, "config/BepInEx.cfg")).restore(it)
+            state.remove("unity.original")
+            writeProperties(marker, state)
+        }
         val destination = stateRoot(actual)
         DirectoryTransaction(destination).recover()
         val signature = state?.getProperty("session")?.let { saveSignature() }

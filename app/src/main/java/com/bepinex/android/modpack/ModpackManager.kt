@@ -834,7 +834,7 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
 
     // Runtime operations are serialized across launcher and game processes by the store.
     /** Read-only, including for legacy packs. Never let readMeta's repair fallback hide invalid JSON. */
-    internal fun validateTarget(packageName: String, name: String?): Set<String> {
+    internal fun validateTarget(packageName: String, name: String?, resolveDisabled: Boolean = true): Set<String> {
         require(packageName in com.bepinex.android.GameDetector.SUPPORTED_PACKAGES) { "Unsupported game" }
         if (name == null) return emptySet()
         require(name.isNotBlank() && name != "." && name != ".." && name == normalizeModpackName(name) &&
@@ -852,6 +852,7 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
         require((!json.has("mods") || json.optJSONObject("mods") != null) &&
             (!json.has(DISABLED_DLLS_KEY) || json.optJSONArray(DISABLED_DLLS_KEY) != null) &&
             json.optString("packageName", packageName) == packageName) { "Invalid modpack metadata: $name" }
+        if (!resolveDisabled) return emptySet()
         return syncedMods(packageName, name, parseMods(json)).filterValues { !it.enabled }.keys
     }
 

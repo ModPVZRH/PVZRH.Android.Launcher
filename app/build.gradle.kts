@@ -1,3 +1,6 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -23,7 +26,57 @@ val ciBuildNumber: Int = if (project.hasProperty("ciVersion")) {
     }
 }
 
+val frameworkAssets = layout.buildDirectory.dir("generated/frameworkAssets")
+val runtimeAssets = listOf("BepInEx.Android.zip", "dotnet.zip", "PVZRH.LauncherUi.dll", "unstrip.lib.zip")
+val generateFrameworkManifest by tasks.registering {
+    val assets = layout.projectDirectory.dir("src/main/assets")
+    inputs.files(runtimeAssets.map { assets.file(it) })
+    outputs.dir(frameworkAssets)
+    doLast {
+        fun digest(input: java.io.InputStream): String = input.use {
+            val hash = MessageDigest.getInstance("SHA-256")
+            val bytes = ByteArray(128 * 1024)
+            while (true) {
+                val count = it.read(bytes)
+                if (count < 0) break
+                hash.update(bytes, 0, count)
+            }
+            hash.digest().joinToString("") { b -> "%02x".format(b) }
+        }
+        val lines = mutableListOf<String>()
+        runtimeAssets.forEach { name ->
+            val asset = assets.file(name).asFile
+            lines.add("$name\t${asset.length()}\t${digest(asset.inputStream())}\t-")
+            if (name.endsWith(".zip")) ZipFile(asset).use { zip ->
+                val entries = zip.entries().asSequence().filterNot { it.isDirectory }.toList()
+                check(entries.isNotEmpty()) { "Empty archive $name" }
+                val names = mutableSetOf<String>()
+                entries.sortedBy { it.name }.forEach { entry ->
+                    val path = entry.name.replace('\\', '/')
+                    check(path.split('/').none { it in listOf("", ".", "..") } &&
+                        path.none { it.isISOControl() } && names.add(path)) { "Invalid $name entry $path" }
+                    lines.add("$name\t${entry.size}\t${digest(zip.getInputStream(entry))}\t$path")
+                }
+                when (name) {
+                    "BepInEx.Android.zip" -> check(names.containsAll(listOf("config/BepInEx.cfg",
+                        "core/BepInEx.Core.dll", "core/BepInEx.Unity.IL2CPP.dll", "core/Il2CppInterop.Runtime.dll",
+                        "core/Il2CppInterop.HarmonySupport.dll"))) { "Incomplete framework" }
+                    "dotnet.zip" -> check("System.Private.CoreLib.dll" in names &&
+                        names.count { it.endsWith(".dll") } >= 100) { "Incomplete .NET runtime" }
+                }
+            }
+        }
+        val output = frameworkAssets.get().file("launcher-assets.tsv").asFile
+        output.parentFile.mkdirs()
+        output.writeText(lines.joinToString("\n", postfix = "\n"))
+    }
+}
+tasks.named("preBuild") { dependsOn(generateFrameworkManifest) }
+
 android {
+    sourceSets.getByName("main").assets.srcDir(frameworkAssets)
+    // Exclude the known truncated legacy download, never use it as a fallback.
+    androidResources { ignoreAssetsPatterns.add("2022.3.62.zip") }
     namespace = "com.bepinex.android"
     compileSdk = 35
 

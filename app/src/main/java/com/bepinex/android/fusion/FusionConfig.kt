@@ -23,6 +23,9 @@ data class FusionConfig(
     /** Unity engine version string (e.g. "2022.3.62f3") */
     val unityVersion: String,
 
+    /** Installed versionCode and lastUpdateTime, scoped to appDataDirectory. */
+    val gameStamp: String,
+
     /** If true, use the game's original libunity.so instead of downloading a patched one */
     val useOriginalLibUnity: Boolean = false,
 
@@ -42,6 +45,7 @@ data class FusionConfig(
         appendLine("dotnetDirectory=${dotnetDirectory}")
         appendLine("unityDataDirectory=${unityDataDirectory}")
         appendLine("unityVersion=${unityVersion}")
+        appendLine("gameStamp=$gameStamp")
         appendLine("useOriginalLibUnity=${useOriginalLibUnity}")
         appendLine("disableTieredCompilation=${disableTieredCompilation}")
     }

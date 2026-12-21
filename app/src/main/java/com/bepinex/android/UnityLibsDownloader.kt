@@ -12,8 +12,6 @@ import java.util.regex.Pattern
 object UnityLibsDownloader {
 
     private const val TAG = "UnityLibsDownloader"
-    private const val BASE_URL = "https://unity.bepinex.dev/libraries/"
-
     // Same pattern as FusionCore LibUnityDownloader.java line 25
     // Extracts "2022.3.62" from "2022.3.62f3"
     private val UNITY_BASE_VERSION_PATTERN = Pattern.compile("^(\\d+\\.\\d+\\.\\d+)")
@@ -24,29 +22,34 @@ object UnityLibsDownloader {
      *
      * @return true if the ZIP is ready (cached or freshly downloaded)
      */
-    fun ensureLibraries(outputDir: File, version: String, onProgress: (String) -> Unit = {}): Boolean {
-        if (!outputDir.exists() && !outputDir.mkdirs()) {
-            BepInExLog.e("$TAG: Failed to create unity-libs directory: ${outputDir.absolutePath}")
-            return false
-        }
-
-        // Normalize version same way FusionCore does (2022.3.62f3  -> 2022.3.62)
-        val downloadVersion = normalizeVersionForDownload(version)
-        if (version != downloadVersion) {
-            BepInExLog.i("$TAG: Normalized Unity version for download: $version  -> $downloadVersion")
-        }
-
-        val zipFile = File(outputDir, "$downloadVersion.zip")
-        if (zipFile.exists() && zipFile.length() > 0) {
-            BepInExLog.i("$TAG: Unity base libraries already cached (${formatSize(zipFile.length())})")
-            onProgress("Unity libraries cached")
+    internal fun ensureLibraries(
+        outputDir: File, version: String, source: String, onProgress: (String) -> Unit = {}
+    ): Boolean {
+        if (source.isBlank()) {
+            GameDiagnosticSession.metric("unityLibraries.cache", "disabled")
             return true
         }
-
-        // Remove any partial download before starting
-        zipFile.delete()
-
-        return downloadZip(zipFile, downloadVersion, onProgress)
+        if (!outputDir.isDirectory && !outputDir.mkdirs()) return false
+        val resolved = source.replace("{VERSION}", normalizeVersionForDownload(version))
+        val url = runCatching { URL(resolved) }.getOrNull()?.takeIf { it.protocol in setOf("http", "https") }
+        val name = (url?.path ?: resolved).substringAfterLast('/')
+        if (!name.endsWith(".zip", true) || '\\' in name || name.any { it.isISOControl() }) return false
+        val zip = File(outputDir, name)
+        var attempts = 0
+        val ready = UnityLibraryCache.ensure(zip, url?.let {
+            { temp ->
+                attempts++
+                downloadZip(temp, it, onProgress)
+            }
+        })
+        GameDiagnosticSession.metric("unityLibraries.attempts", attempts)
+        GameDiagnosticSession.metric("unityLibraries.cache", when {
+            !ready -> "unavailable"
+            attempts == 0 -> "hit"
+            else -> "download"
+        })
+        if (ready && attempts == 0) onProgress("Unity libraries cached")
+        return ready
     }
 
     /**
@@ -55,21 +58,20 @@ object UnityLibsDownloader {
     private fun normalizeVersionForDownload(version: String): String {
         val matcher = UNITY_BASE_VERSION_PATTERN.matcher(version)
         if (matcher.find()) {
-            return matcher.group(1)
+            return matcher.group(1) ?: version
         }
         return version
     }
 
     // Download
 
-    private fun downloadZip(destFile: File, version: String, onProgress: (String) -> Unit = {}): Boolean {
-        val url = BASE_URL + "$version.zip"
-        BepInExLog.i("$TAG: Downloading $url")
+    private fun downloadZip(destFile: File, url: URL, onProgress: (String) -> Unit): Boolean {
+        BepInExLog.i("$TAG: Downloading Unity base libraries")
         onProgress("Connecting to server...")
 
         var connection: HttpURLConnection? = null
         try {
-            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 15_000
                 readTimeout = 300_000  // 5 min  -- ZIP can be 100+ MB
@@ -88,10 +90,8 @@ object UnityLibsDownloader {
             BepInExLog.i("$TAG: Downloading $totalStr...")
             onProgress("0 / $totalStr")
 
-            // Download to temp file, then rename atomically
-            val tempFile = File(destFile.parentFile, "${destFile.name}.download")
             connection.inputStream.use { input ->
-                FileOutputStream(tempFile).use { output ->
+                FileOutputStream(destFile).use { output ->
                     val buffer = ByteArray(8192)
                     var downloaded = 0L
                     var lastProgress = 0L
@@ -109,12 +109,7 @@ object UnityLibsDownloader {
                 }
             }
 
-            if (!tempFile.renameTo(destFile)) {
-                BepInExLog.e("$TAG: Failed to rename temp file to ${destFile.name}")
-                tempFile.delete()
-                return false
-            }
-
+            if (totalBytes >= 0 && destFile.length() != totalBytes) return false
             BepInExLog.i("$TAG: Download complete (${formatSize(destFile.length())})")
             return true
 
@@ -124,8 +119,6 @@ object UnityLibsDownloader {
             return false
         } finally {
             connection?.disconnect()
-            val tempFile = File(destFile.parentFile, "${destFile.name}.download")
-            if (tempFile.exists()) tempFile.delete()
         }
     }
 

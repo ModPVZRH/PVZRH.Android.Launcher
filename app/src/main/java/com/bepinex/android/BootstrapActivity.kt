@@ -20,6 +20,8 @@ import com.bepinex.android.fusion.*
 import com.bepinex.android.log.GameLogcatCapture
 import com.bepinex.android.modpack.RuntimeCoordinator
 import com.bepinex.android.modpack.RuntimeLease
+import com.bepinex.android.modpack.DirectoryTransaction
+import com.bepinex.android.modpack.ModpackRuntimeStore
 import com.bepinex.android.GameDiagnosticSession.measure
 import com.bepinex.android.settings.AppSettings
 import top.canyie.pine.Pine
@@ -156,6 +158,7 @@ class BootstrapActivity : Activity() {
         BepInExLog.i("Disable tiered compilation: $disableTieredCompilation")
         preparedConfig = prepareFusionState(targetPackage, gameContext, useUnstripped, disableTieredCompilation)
 
+        GameDiagnosticSession.checkpoint()
         measure("pine") { installBaseHooks(gameContext, targetPackage) }
         val launcherClassName = launcher.className
         updateProgress(getString(R.string.bootstrap_status_installing_hooks), "", 85)
@@ -421,21 +424,6 @@ class BootstrapActivity : Activity() {
             true
         }
 
-        // Download unity base libraries via Android HTTP stack (not .NET's HttpClient)
-        updateProgress(getString(R.string.bootstrap_status_preparing_unity_libraries), "", 50)
-        val unityLibsDir = File(bepInExDir, "unity-libs")
-        BepInExLog.i("Ensuring unity base libraries for Unity $unityVersion...")
-        val unityLibsReady = measure("unityLibraries") {
-            UnityLibsDownloader.ensureLibraries(unityLibsDir, unityVersion) { detail ->
-                updateProgress(getString(R.string.bootstrap_status_preparing_unity_libraries), detail, 53)
-            }
-        }
-        if (!unityLibsReady) {
-            BepInExLog.w("Failed to download unity base libraries  -- disabling auto-download in BepInEx.cfg")
-            // Prevent BepInEx from attempting to download via .NET HttpClient (which crashes)
-            patchBepInExConfigDisableDownload(bepInExDir)
-        }
-
         // Apply active modpack (or clear for vanilla mode) with per-modpack state persistence
         updateProgress(getString(R.string.bootstrap_status_preparing), "", 55)
         val activeModpack = intent.getStringExtra(EXTRA_ACTIVE_MODPACK)
@@ -445,9 +433,23 @@ class BootstrapActivity : Activity() {
             GameDiagnosticSession.increment("deployments")
         }
 
+        // The target's config is authoritative, including custom local ZIPs and explicit opt-out.
+        val source = UnityLibraryConfig(File(bepInExDir, "config/BepInEx.cfg")).source
+        updateProgress(getString(R.string.bootstrap_status_preparing_unity_libraries), "", 57)
+        val ready = measure("unityLibraries") {
+            UnityLibsDownloader.ensureLibraries(File(bepInExDir, "unity-libs"), unityVersion, source) { detail ->
+                updateProgress(getString(R.string.bootstrap_status_preparing_unity_libraries), detail, 57)
+            }
+        }
+        if (!ready) {
+            BepInExLog.w("Unity libraries unavailable, disabling managed download for this session")
+            ModpackRuntimeStore(dataOnSdCard).locked {
+                disableUnityDownload(requireNotNull(intent.getStringExtra("launch.id")))
+            }
+        }
+
         // Keep this APK's BepInEx assemblies, then add only the modpack's extra
         // core files (for example Newtonsoft.Json.dll).
-        fileExtractor.extractBepInExIfNeeded(targetPackage)
         val modpackCore = if (activeModpack.isNullOrEmpty()) {
             null
         } else {
@@ -472,6 +474,7 @@ class BootstrapActivity : Activity() {
             dotnetDirectory = dotnetDir.absolutePath,
             unityDataDirectory = copiedData.absolutePath,
             unityVersion = unityVersion,
+            gameStamp = gameStamp,
             useOriginalLibUnity = useOriginalLibUnity,
             disableTieredCompilation = disableTieredCompilation
         )
@@ -514,10 +517,10 @@ class BootstrapActivity : Activity() {
         val dataUnity3d = File(copiedData, "data.unity3d")
         val stampFile = File(copiedData, SOURCE_VERSION_FILE)
         val recorded = stampFile.takeIf { it.isFile }?.readText()?.trim().orEmpty()
-        val hasData = copiedData.isDirectory && dataUnity3d.isFile
+        val hasData = dataUnity3d.isFile && dataUnity3d.length() > 0
         val reason = when {
             !hasData -> DataCopyReason.FIRST_COPY
-            recorded != gameStamp -> DataCopyReason.VERSION_CHANGED
+            recorded != gameStamp || gameStamp == "unknown" -> DataCopyReason.VERSION_CHANGED
             else -> DataCopyReason.UP_TO_DATE
         }
         if (reason == DataCopyReason.UP_TO_DATE) {
@@ -530,24 +533,20 @@ class BootstrapActivity : Activity() {
             updateProgress(getString(R.string.bootstrap_status_copy_assets), "Refreshing game data", 30)
         }
 
-        if (copiedData.exists() && !copiedData.deleteRecursively()) {
-            BepInExLog.w("Failed to fully delete ${copiedData.absolutePath}; copying over remaining files")
-        }
-        copiedData.mkdirs()
-
-        BepInExLog.i("Copying game assets/bin/Data -> ${copiedData.absolutePath}")
-        try {
-            copyGameDataAssets(gameContext, copiedData) { _, detail ->
-                updateProgress(getString(R.string.bootstrap_status_copy_assets), detail, 35)
+        DirectoryTransaction(copiedData.parentFile!!).replace(setOf(copiedData.name)) { staged ->
+            val target = File(staged, copiedData.name)
+            val total = countAssets(gameContext.assets, "bin/Data")
+            var count = 0
+            var bytes = 0L
+            copyAssetsRecursive(gameContext.assets, "bin/Data", target) { copied ->
+                bytes += copied
+                count++
+                updateProgress(getString(R.string.bootstrap_status_copy_assets), "$count / $total files", 35)
             }
-        } catch (e: Exception) {
-            BepInExLog.e("Failed to copy Data assets (non-fatal)", e)
-        }
-
-        if (dataUnity3d.isFile) {
-            stampFile.writeText(gameStamp)
-        } else {
-            BepInExLog.w("Game data copy finished without data.unity3d; version stamp not written")
+            check(count == total && File(target, "data.unity3d").length() > 0) { "Incomplete game data" }
+            File(target, SOURCE_VERSION_FILE).writeText(gameStamp)
+            GameDiagnosticSession.metric("gameData.filesCopied", count)
+            GameDiagnosticSession.metric("gameData.bytesCopied", bytes)
         }
         return reason
     }
@@ -581,7 +580,13 @@ class BootstrapActivity : Activity() {
         val targetMetadata = File(copiedData, "Managed/Metadata/$GLOBAL_METADATA_FILE")
         try {
             targetMetadata.parentFile?.mkdirs()
-            overrideMetadata.copyTo(targetMetadata, overwrite = true)
+            val temp = File.createTempFile(".metadata-", ".tmp", targetMetadata.parentFile)
+            try {
+                overrideMetadata.copyTo(temp, overwrite = true)
+                check(temp.renameTo(targetMetadata)) { "Cannot replace global metadata" }
+            } finally {
+                temp.delete()
+            }
             stampFile.writeText("ok|$gameStamp|$fileStamp")
         } catch (e: Exception) {
             BepInExLog.e("Failed to apply global-metadata override", e)
@@ -671,23 +676,6 @@ class BootstrapActivity : Activity() {
 
     // Asset copying
 
-    private fun copyGameDataAssets(gameContext: Context, destDir: File, onProgress: (String, String) -> Unit = { _, _ -> }) {
-        destDir.mkdirs()
-        try {
-            // Count files first for progress
-            val totalCount = countAssets(gameContext.assets, "bin/Data")
-            var copiedCount = 0
-            onProgress("Copying game data...", "0 / $totalCount files")
-            copyAssetsRecursive(gameContext.assets, "bin/Data", destDir) {
-                copiedCount++
-                onProgress("Copying game data...", "$copiedCount / $totalCount files")
-            }
-            BepInExLog.i("Copied $copiedCount Data files (recursive)")
-        } catch (e: Exception) {
-            BepInExLog.w("Game has no bin/Data assets: ${e.message}")
-        }
-    }
-
     private fun countAssets(am: android.content.res.AssetManager, assetPath: String): Int {
         val entries = try { am.list(assetPath) } catch (e: Exception) { null } ?: return 0
         var count = 0
@@ -706,51 +694,21 @@ class BootstrapActivity : Activity() {
         am: android.content.res.AssetManager,
         assetPath: String,
         destDir: File,
-        onFileCopied: () -> Unit = {}
+        onFileCopied: (Long) -> Unit
     ) {
-        destDir.mkdirs()
-        val entries = try { am.list(assetPath) } catch (e: Exception) { null } ?: return
-
+        DirectoryTransaction.directory(destDir)
+        val entries = checkNotNull(am.list(assetPath)) { "Cannot list $assetPath" }
         for (entry in entries) {
-            val childPath = "$assetPath/$entry"
-            try {
-                am.open(childPath).use { input ->
-                    val outFile = File(destDir, entry)
-                    outFile.parentFile?.mkdirs()
-                    outFile.outputStream().use { output -> input.copyTo(output) }
-                    onFileCopied()
-                }
-            } catch (e: java.io.FileNotFoundException) {
-                copyAssetsRecursive(am, childPath, File(destDir, entry), onFileCopied)
-            } catch (e: Exception) {
-                BepInExLog.w("Copy asset $childPath: ${e.message}")
+            val child = "$assetPath/$entry"
+            val target = File(destDir, entry)
+            val stream = try {
+                am.open(child)
+            } catch (_: java.io.FileNotFoundException) {
+                copyAssetsRecursive(am, child, target, onFileCopied)
+                continue
             }
-        }
-    }
-
-    // Config fixup
-
-    /**
-     * Disables UnityBaseLibrariesSource in BepInEx.cfg to prevent .NET HttpClient crash.
-     */
-    private fun patchBepInExConfigDisableDownload(bepInExDir: File) {
-        val configFile = File(bepInExDir, "config/BepInEx.cfg")
-        if (!configFile.exists()) return
-
-        try {
-            val original = configFile.readText()
-            // Replace any non-empty value with empty string.
-            // BepInEx Il2CppInteropManager checks string.IsNullOrEmpty(source) and returns early.
-            val patched = original.replace(
-                Regex("^(UnityBaseLibrariesSource\\s*=\\s*)\\S.*$", RegexOption.MULTILINE),
-                "$1"
-            )
-            if (patched != original) {
-                configFile.writeText(patched)
-                BepInExLog.i("Patched BepInEx.cfg: disabled UnityBaseLibrariesSource download")
-            }
-        } catch (e: Exception) {
-            BepInExLog.w("Failed to patch BepInEx.cfg: ${e.message}")
+            val bytes = stream.use { input -> target.outputStream().use { input.copyTo(it, 128 * 1024) } }
+            onFileCopied(bytes)
         }
     }
 

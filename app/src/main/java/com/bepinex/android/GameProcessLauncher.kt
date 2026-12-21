@@ -47,7 +47,7 @@ object GameProcessLauncher {
                 val info = context.packageManager.getActivityInfo(
                     ComponentName(packageName, GameDetector.PVZ_LAUNCHER_ACTIVITY), 0)
                 check(info.enabled && info.applicationInfo.enabled) { "Game is disabled" }
-                ModpackManager().validateTarget(packageName, modpackName)
+                ModpackManager().validateTarget(packageName, modpackName, resolveDisabled = false)
                 val beforeStop = SystemClock.elapsedRealtimeNanos()
                 stopPreviousGame(context)
                 SystemClock.elapsedRealtimeNanos() - beforeStop

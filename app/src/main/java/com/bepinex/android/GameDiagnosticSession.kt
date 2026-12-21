@@ -38,6 +38,8 @@ object GameDiagnosticSession {
                 setProperty("stopPreviousNs", launch.getLongExtra("launch.stop", 0).toString())
                 setProperty("bootstrapOffsetNs", (SystemClock.elapsedRealtimeNanos() - launchStart).toString())
                 setProperty("deployments", "0")
+                setProperty("gameData.filesCopied", "0")
+                setProperty("gameData.bytesCopied", "0")
                 setProperty("frameworkArchiveReads", "0")
                 setProperty("lastCompleted", "bootstrap")
                 setProperty("pluginLoadEstimateNs", "unknown")
@@ -109,6 +111,8 @@ object GameDiagnosticSession {
     fun observeLog(line: String) {
         if (!observing) return
         when {
+            "LauncherTiming" in line && "libraryCache " in line ->
+                metric("il2cpp.cache", line.substringAfter("libraryCache ").trim())
             "LauncherTiming" in line -> {
                 val (stage, start, duration, status) = nativeStage.find(line)?.destructured ?: return
                 metric("$stage.offsetNs", (start.toLongOrNull() ?: return) - launchStart)
@@ -121,7 +125,7 @@ object GameDiagnosticSession {
                 metric("interopFailed", true)
                 checkpoint()
             }
-            "Loading [" in line && firstPlugin == null -> {
+            "BepInEx] Loading [" in line && firstPlugin == null -> {
                 firstPlugin = SystemClock.elapsedRealtimeNanos()
                 interopStart?.let { metric("interopEstimateNs", firstPlugin!! - it) }
             }
