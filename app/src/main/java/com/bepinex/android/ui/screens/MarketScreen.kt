@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,7 +67,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,13 +129,13 @@ internal fun MarketScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var loadingCatalog by remember { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
-    var searchExpanded by rememberSaveable { mutableStateOf(false) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable { mutableStateOf(MarketFilter.All) }
-    var sort by rememberSaveable { mutableStateOf(MarketSort.Updated) }
-    var selectedAuthor by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedTagId by rememberSaveable { mutableStateOf<String?>(null) }
+    var searchExpanded by state.searchExpanded
+    var searchQuery by state.searchQuery
+    var filter by state.filter
+    var sort by state.sort
+    var selectedAuthor by state.selectedAuthor
+    var selectedCategoryId by state.selectedCategoryId
+    var selectedTagId by state.selectedTagId
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val listState = state.listState
     val showScrollToTop by remember {
@@ -194,6 +197,13 @@ internal fun MarketScreen(
         if (previous?.source === source && previous.query == query) return@LaunchedEffect
         val next = withContext(Dispatchers.Default) { marketListing(source, query, previous) }
         if (MarketApi.cachedMods() === source) state.listing = next
+    }
+    // On first entry, let the controls render before composing the scrolling
+    // content. Keep it mounted on subsequent visits and while returning from a detail.
+    var listReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        listReady = true
     }
     // A restored search must not briefly show the default offline listing.
     var hasShownResults by remember { mutableStateOf(false) }
@@ -340,6 +350,7 @@ internal fun MarketScreen(
             }
         }
     ) { padding ->
+        if (!listReady) return@Scaffold
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -481,7 +492,34 @@ internal fun MarketScreen(
     }
 }
 
-internal class MarketBrowseState(val listState: LazyListState) {
+@Composable
+internal fun rememberMarketBrowseState(): MarketBrowseState {
+    val listState = rememberLazyListState()
+    val searchExpanded = rememberSaveable { mutableStateOf(false) }
+    val searchQuery = rememberSaveable { mutableStateOf("") }
+    val filter = rememberSaveable { mutableStateOf(MarketFilter.All) }
+    val sort = rememberSaveable { mutableStateOf(MarketSort.Updated) }
+    val selectedAuthor = rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedCategoryId = rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedTagId = rememberSaveable { mutableStateOf<String?>(null) }
+    return remember(listState) {
+        MarketBrowseState(
+            listState, searchExpanded, searchQuery, filter, sort,
+            selectedAuthor, selectedCategoryId, selectedTagId
+        )
+    }
+}
+
+internal class MarketBrowseState(
+    val listState: LazyListState,
+    val searchExpanded: MutableState<Boolean>,
+    val searchQuery: MutableState<String>,
+    val filter: MutableState<MarketFilter>,
+    val sort: MutableState<MarketSort>,
+    val selectedAuthor: MutableState<String?>,
+    val selectedCategoryId: MutableState<String?>,
+    val selectedTagId: MutableState<String?>
+) {
     suspend fun prepareOffline(context: android.content.Context, unknownAuthor: String) {
         val query = MarketQuery(chinese = AppSettings.isChineseUi(context), unknownAuthor = unknownAuthor)
         withContext(Dispatchers.IO) { MarketApi.primeCache(context) }

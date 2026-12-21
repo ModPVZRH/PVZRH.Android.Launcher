@@ -78,6 +78,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -210,6 +212,15 @@ internal fun ModpackDetailScreen(
             emptyList()
         } else {
             if (searchQuery.isBlank()) configFiles else configFiles.filter { it.matchesSearch(searchQuery) }
+        }
+    }
+    // Let the search field and filter controls finish their first layout before
+    // constructing the visible cards. Subsequent edits must never hide the list.
+    var rowsReady by remember { mutableStateOf(false) }
+    if (!rowsReady && mods.isNotEmpty()) {
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            rowsReady = true
         }
     }
     val listState = rememberLazyListState()
@@ -485,7 +496,7 @@ internal fun ModpackDetailScreen(
                         TextButton(onClick = onRetry) { Text(stringResource(R.string.market_retry)) }
                     }
                 }
-            } else if (isLoading && mods.isEmpty()) {
+            } else if ((isLoading && mods.isEmpty()) || (!rowsReady && mods.isNotEmpty())) {
                 item {
                     Text(stringResource(R.string.loading), modifier = Modifier.padding(24.dp))
                 }
@@ -568,7 +579,7 @@ internal fun ModpackDetailScreen(
                 }
             }
 
-            if (filteredConfigs.isNotEmpty()) {
+            if (filteredConfigs.isNotEmpty() && (mods.isEmpty() || rowsReady)) {
                 item {
                     Text(
                         text = stringResource(R.string.settings_section_config),

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -85,6 +86,7 @@ import com.bepinex.android.ui.theme.glassTopBarColors
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GameScreen(
+    listState: LazyListState,
     detectedGames: List<GameDetector.DetectedGame>,
     selectedGame: GameDetector.DetectedGame?,
     isScanning: Boolean,
@@ -151,9 +153,9 @@ fun GameScreen(
                     }
                     IconButton(
                         onClick = onExportLogs,
-                        modifier = Modifier.onGloballyPositioned { coords ->
-                            coachTargets?.updateExportLogs(coords)
-                        }
+                        modifier = if (coachTargets != null) {
+                            Modifier.onGloballyPositioned(coachTargets::updateExportLogs)
+                        } else Modifier
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Share,
@@ -173,6 +175,7 @@ fun GameScreen(
             val contentMaxWidth = if (maxWidth >= 840.dp) 760.dp else maxWidth
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = contentMaxWidth)
@@ -485,9 +488,9 @@ private fun SelectedGameCard(
                 )
                 ManageSavesButton(
                     onClick = onManageSaves,
-                    modifier = Modifier.onGloballyPositioned { coords ->
-                        coachTargets?.updateSaves(coords)
-                    }
+                    modifier = if (coachTargets != null) {
+                        Modifier.onGloballyPositioned(coachTargets::updateSaves)
+                    } else Modifier
                 )
             }
 
@@ -536,9 +539,9 @@ private fun SelectedGameCard(
                 isFrameworkReady = isFrameworkReady,
                 isSwitchingModpack = isSwitchingModpack,
                 onLaunch = onLaunch,
-                modifier = Modifier.onGloballyPositioned { coords ->
-                    coachTargets?.updateLaunch(coords)
-                }
+                modifier = if (coachTargets != null) {
+                    Modifier.onGloballyPositioned(coachTargets::updateLaunch)
+                } else Modifier
             )
         }
     }

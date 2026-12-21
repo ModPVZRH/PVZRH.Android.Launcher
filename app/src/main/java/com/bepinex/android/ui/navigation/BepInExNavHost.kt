@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.lifecycle.Lifecycle
 import com.bepinex.android.shortcut.ModpackShortcutHelper
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,7 +31,6 @@ import androidx.compose.material3.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
@@ -487,8 +487,12 @@ fun BepInExNavHost(
 
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 4 })
 
-    val marketListState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val marketState = remember(marketListState) { MarketBrowseState(marketListState) }
+    // Switching between the side rail and bottom bar replaces the pager. Keep the
+    // scroll positions and market filters outside both pager compositions.
+    val gameList = rememberLazyListState()
+    val modpackList = key(selectedGame?.packageName) { rememberLazyListState() }
+    val marketState = rememberMarketBrowseState()
+    val settingsList = rememberLazyListState()
     // Read only the offline index while a neighboring tab is idle. Do not start
     // a network refresh, request icons or compose the market on the game page.
     val nearMarket by remember(pagerState) {
@@ -584,6 +588,9 @@ fun BepInExNavHost(
         }
     }
     val glassBackdrop = LocalBackdrop.current
+    val modpacksCoachModifier = if (trackCoachMarks) {
+        Modifier.onGloballyPositioned(coachTargets::updateModpacks)
+    } else Modifier
     Scaffold(
         containerColor = glassContainerColor(MaterialTheme.colorScheme.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
@@ -618,6 +625,7 @@ fun BepInExNavHost(
             }
             when (page) {
                 0 -> GameScreen(
+                    listState = gameList,
                     detectedGames = detectedGames,
                     selectedGame = selectedGame,
                     isScanning = isScanning,
@@ -657,6 +665,7 @@ fun BepInExNavHost(
                     val packageName = selectedGame?.packageName ?: ""
 
                     ModpackListScreen(
+                        listState = modpackList,
                         packageName = packageName,
                         targetGameLabel = selectedGame?.label ?: packageName,
                         gameVersion = selectedGame?.versionName.orEmpty(),
@@ -869,6 +878,7 @@ fun BepInExNavHost(
                         mutableStateOf(AppSettings.isDynamicColorEnabled(settingsContext))
                     }
                     SettingsScreen(
+                        listState = settingsList,
                         themeMode = themeMode,
                         language = language,
                         dynamicColor = dynamicColor,
@@ -1455,7 +1465,7 @@ fun BepInExNavHost(
                         }
                         LiquidSideTab(
                             onClick = { openMainPage(1) },
-                            modifier = Modifier.onGloballyPositioned { if (trackCoachMarks) coachTargets.updateModpacks(it) }
+                            modifier = modpacksCoachModifier
                         ) {
                             Icon(Icons.Filled.FolderZip, stringResource(R.string.nav_modpacks))
                             Text(stringResource(R.string.nav_modpacks), style = MaterialTheme.typography.labelSmall)
@@ -1488,7 +1498,7 @@ fun BepInExNavHost(
                         enabled = selectedGame != null,
                         icon = { Icon(Icons.Filled.FolderZip, stringResource(R.string.nav_modpacks)) },
                         label = { Text(stringResource(R.string.nav_modpacks)) },
-                        modifier = Modifier.onGloballyPositioned { if (trackCoachMarks) coachTargets.updateModpacks(it) }
+                        modifier = modpacksCoachModifier
                     )
                     NavigationRailItem(
                         selected = pagerState.currentPage == 2,
@@ -1531,7 +1541,7 @@ fun BepInExNavHost(
             }
             LiquidBottomTab(
                 onClick = { openMainPage(1) },
-                modifier = Modifier.onGloballyPositioned { if (trackCoachMarks) coachTargets.updateModpacks(it) }
+                modifier = modpacksCoachModifier
             ) {
                 Icon(Icons.Filled.FolderZip, stringResource(R.string.nav_modpacks))
                 Text(stringResource(R.string.nav_modpacks), style = MaterialTheme.typography.labelSmall)
@@ -1572,7 +1582,7 @@ fun BepInExNavHost(
                 enabled = selectedGame != null,
                 icon = { Icon(Icons.Filled.FolderZip, stringResource(R.string.nav_modpacks)) },
                 label = { Text(stringResource(R.string.nav_modpacks)) },
-                modifier = Modifier.onGloballyPositioned { if (trackCoachMarks) coachTargets.updateModpacks(it) }
+                modifier = modpacksCoachModifier
             )
             NavigationBarItem(
                 selected = pagerState.currentPage == 2,

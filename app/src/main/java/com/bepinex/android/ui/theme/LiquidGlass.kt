@@ -87,24 +87,18 @@ fun LiquidGlassHost(
     enabled: Boolean,
     content: @Composable () -> Unit
 ) {
-    if (!enabled) {
-        CompositionLocalProvider(
-            LocalLiquidGlass provides false,
-            LocalBackdrop provides null
-        ) {
-            content()
-        }
-        return
-    }
-    val backdrop = rememberLayerBackdrop()
-    val contentColor = MaterialTheme.colorScheme.onBackground
+    // Keep a single content slot so toggling the wallpaper preserves the nav host.
+    val backdrop = if (enabled) rememberLayerBackdrop() else null
+    val contentColor = if (enabled) MaterialTheme.colorScheme.onBackground else LocalContentColor.current
     CompositionLocalProvider(
-        LocalLiquidGlass provides true,
+        LocalLiquidGlass provides enabled,
         LocalBackdrop provides backdrop,
         LocalContentColor provides contentColor
     ) {
         Box(Modifier.fillMaxSize()) {
-            LiquidGlassWallpaper(Modifier.layerBackdrop(backdrop).fillMaxSize())
+            if (backdrop != null) {
+                LiquidGlassWallpaper(Modifier.layerBackdrop(backdrop).fillMaxSize())
+            }
             content()
         }
     }

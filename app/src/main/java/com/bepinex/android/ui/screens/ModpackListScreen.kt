@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +57,7 @@ import java.io.File
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModpackListScreen(
+    listState: LazyListState,
     packageName: String,
     targetGameLabel: String,
     gameVersion: String,
@@ -139,6 +142,8 @@ fun ModpackListScreen(
         actionsExpanded = false
     }
 
+    // A short, wide viewport puts the floating button directly over the row selector.
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
     val liquidGlass = LocalLiquidGlass.current
     val contentBackdrop = if (liquidGlass) rememberLayerBackdrop() else null
     val refractBackdrop = contentBackdrop?.let { rememberCombinedBackdrop(LocalBackdrop.current ?: it, it) }
@@ -189,9 +194,9 @@ fun ModpackListScreen(
                     scanDownloads()
                 },
                 backdrop = refractBackdrop,
-                modifier = Modifier.onGloballyPositioned { coords ->
-                    coachTargets?.updateActionsFab(coords)
-                }
+                modifier = if (coachTargets != null) {
+                    Modifier.onGloballyPositioned(coachTargets::updateActionsFab)
+                } else Modifier
             )
         }
     ) { padding ->
@@ -213,11 +218,12 @@ fun ModpackListScreen(
                 )
             }
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .padding(start = 16.dp, end = if (wide) 88.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = if (wide) 24.dp else 96.dp)
         ) {
             if (targetGameLabel.isNotBlank()) {
                 item(key = "game_label") {
@@ -234,9 +240,9 @@ fun ModpackListScreen(
                 VanillaCard(
                     isActive = activeModpackName == null,
                     onSelect = { onSelectModpack(null) },
-                    modifier = Modifier.onGloballyPositioned { coords ->
-                        coachTargets?.updateVanilla(coords)
-                    }
+                    modifier = if (coachTargets != null) {
+                        Modifier.onGloballyPositioned(coachTargets::updateVanilla)
+                    } else Modifier
                 )
             }
 
@@ -263,13 +269,9 @@ fun ModpackListScreen(
                             },
                             onEdit = { showEditDialog = modpack },
                             onDelete = { showDeleteDialog = modpack.name },
-                            modifier = if (isFirst) {
-                                Modifier.onGloballyPositioned { coords ->
-                                    coachTargets?.updateFirstModpack(coords)
-                                }
-                            } else {
-                                Modifier
-                            }
+                            modifier = if (isFirst && coachTargets != null) {
+                                Modifier.onGloballyPositioned(coachTargets::updateFirstModpack)
+                            } else Modifier
                         )
                     }
                 }
