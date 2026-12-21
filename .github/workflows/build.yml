@@ -68,8 +68,11 @@ jobs:
           fi
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon -PciVersion=${{ steps.ci_version.outputs.version }}
+      - name: Test and build Debug APK
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon -PciVersion=${{ steps.ci_version.outputs.version }}
+
+      - name: Verify packaged runtime, asset digests and production libraries
+        run: python3 tools/runtime_assets.py --apk app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

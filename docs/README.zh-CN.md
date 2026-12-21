@@ -54,10 +54,10 @@ APK 输出路径：
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-每次构建会递增 `ci-version.txt`，APK 版本格式为：
+本地 assemble 或 build 默认递增 ci-version.txt，指定 -PciVersion 时保留原文件。当前格式如下。
 
 ```text
-0.0.1-ci.<number>
+1.1.3-ci.<number>
 ```
 
 ## 安装
@@ -99,7 +99,7 @@ $apk = "E:\WindowsFile\BepInExt\PVZRH.Android.Launcher\app\build\outputs\apk\deb
 7. `UnityPlayer` 构造函数 Hook 设置 activity 字段并显示注入覆盖层。
 8. `UnityPlayer.kill()` Hook 阻止首次调用 5 秒以通过完整性检查。
 
-所有 Hook 均通过 Kotlin/Java 安装，无需原生 `libmain.so` 引导。
+Kotlin/Java 安装 Pine Hook，原生 libmain.so 和 libfusion.so 负责 Unity、IL2CPP 与 CoreCLR 引导。
 
 ## 调试快照
 
