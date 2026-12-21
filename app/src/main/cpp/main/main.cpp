@@ -32,7 +32,7 @@ enum class LoadState { Fresh, Loading, Loaded, Stopped };
 static std::atomic<LoadState> loadState{LoadState::Fresh};
 
 static void nlog(const char *msg) {
-    __android_log_write(ANDROID_LOG_ERROR, "LibMainN", msg);
+    __android_log_write(ANDROID_LOG_INFO, "LibMainN", msg);
 }
 
 // Sibling library path resolution
@@ -103,15 +103,15 @@ static void *resolve_or_load_fusion_handle()
 
     preload_sibling_library("libdobby.so");
     nlog("fusion: dobby preloaded");
-    if (!preload_dotnet_runtime_libraries()) { nlog("fusion: dotnet FAILED"); return nullptr; }
+    if (!preload_dotnet_runtime_libraries()) { LOGE("fusion: dotnet FAILED"); return nullptr; }
     nlog("fusion: dotnet OK");
-    if (!preload_sibling_library("libfusion.so")) { nlog("fusion: fusion.so FAILED"); return nullptr; }
+    if (!preload_sibling_library("libfusion.so")) { LOGE("fusion: fusion.so FAILED"); return nullptr; }
     nlog("fusion: fusion.so preloaded OK");
 
     dlerror();
     fusionHandle = dlopen("libfusion.so", RTLD_NOW | RTLD_NOLOAD);
     if (!fusionHandle) {
-        nlog("fusion: STILL not visible");
+        LOGE("fusion: STILL not visible");
         return nullptr;
     }
     nlog("fusion: all OK");
@@ -259,13 +259,13 @@ static bool load_original_game_main(JNIEnv *env, const std::string &configPath)
 
 jboolean internal_load(JNIEnv *env, const char *libraryPath, void **libHandle)
 {
-    nlog(libraryPath ? libraryPath : "internal_load: NULL path");
+    if (libraryPath) nlog(libraryPath); else LOGE("internal_load: NULL path");
     if (!libraryPath) {
         return JNI_FALSE;
     }
 
     void *handle = dlopen(libraryPath, RTLD_LAZY | RTLD_LOCAL);
-    nlog(handle ? "internal_load: dlopen OK" : "internal_load: dlopen FAILED");
+    if (handle) nlog("internal_load: dlopen OK"); else LOGE("internal_load: dlopen FAILED");
     if (!handle) {
         return JNI_FALSE;
     }
@@ -278,7 +278,7 @@ jboolean internal_load(JNIEnv *env, const char *libraryPath, void **libHandle)
         nlog("internal_load: calling JNI_OnLoad");
         JavaVM *vm = nullptr;
         if (env->GetJavaVM(&vm) != JNI_OK) {
-            nlog("internal_load: GetJavaVM FAILED");
+            LOGE("internal_load: GetJavaVM FAILED");
             dlclose(handle);
             return JNI_FALSE;
         }
@@ -369,7 +369,7 @@ load(JNIEnv *env, jclass clazz, jstring path)
     FusionStageFromConfigPath_t stageFromConfig = nullptr;
     FusionBootstrapFromLibMain_t bootstrap = nullptr;
     if (!resolve_fusion_symbols(&stageFromConfig, &bootstrap)) {
-        nlog("load: FAILED to resolve fusion symbols");
+        LOGE("load: FAILED to resolve fusion symbols");
         return JNI_FALSE;
     }
     nlog("load: fusion symbols resolved OK");
@@ -378,7 +378,7 @@ load(JNIEnv *env, jclass clazz, jstring path)
     nlog("load: resolving config path");
     std::string configPath = resolve_staged_config_path(env);
     if (configPath.empty()) {
-        nlog("load: FAILED to resolve config path");
+        LOGE("load: FAILED to resolve config path");
         return JNI_FALSE;
     }
     nlog("load: config path OK");
@@ -386,7 +386,7 @@ load(JNIEnv *env, jclass clazz, jstring path)
     /* 3. Stage fusion */
     nlog("load: calling fusion_stage_from_config_path");
     if (!stageFromConfig(configPath.c_str())) {
-        nlog("load: fusion_stage_from_config_path FAILED");
+        LOGE("load: fusion_stage_from_config_path FAILED");
         return JNI_FALSE;
     }
     nlog("load: fusion staged OK");
@@ -394,7 +394,7 @@ load(JNIEnv *env, jclass clazz, jstring path)
     /* Load libunity first — loading il2cpp before libunity causes early IL2CPP constructors. */
     nlog("load: loading libunity");
     if (!internal_load(env, override_unity_path.c_str(), &unityLibHandle)) {
-        nlog("load: FAILED to load libunity.so");
+        LOGE("load: FAILED to load libunity.so");
         return JNI_FALSE;
     }
     nlog("load: libunity OK");
@@ -402,7 +402,7 @@ load(JNIEnv *env, jclass clazz, jstring path)
     nlog("load: loading libil2cpp");
     if (!internal_load(env, override_il2cpp_path.c_str(), &il2cppLibHandle)) {
         // Keep all mappings alive until process exit, including partial loads.
-        nlog("load: FAILED to load libil2cpp.so");
+        LOGE("load: FAILED to load libil2cpp.so");
         return JNI_FALSE;
     }
     nlog("load: libil2cpp OK");
@@ -410,7 +410,7 @@ load(JNIEnv *env, jclass clazz, jstring path)
     /* 5. Bootstrap fusion */
     nlog("load: calling fusion_bootstrap_from_libmain");
     if (!bootstrap(env)) {
-        nlog("load: fusion_bootstrap FAILED");
+        LOGE("load: fusion_bootstrap FAILED");
         return JNI_FALSE;
     }
 
@@ -443,7 +443,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved)
 
     JNIEnv *globalEnv;
     if (vm->GetEnv(reinterpret_cast<void **>(&globalEnv), JNI_VERSION_1_6) != JNI_OK) {
-        nlog("GetEnv FAILED");
+        LOGE("GetEnv FAILED");
         return JNI_ERR;
     }
 
@@ -462,7 +462,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved)
 
     jclass clazz = globalEnv->FindClass("com/unity3d/player/NativeLoader");
     if (!clazz) {
-        nlog("FindClass NativeLoader FAILED");
+        LOGE("FindClass NativeLoader FAILED");
         if (globalEnv->ExceptionCheck()) {
             globalEnv->ExceptionDescribe();
             globalEnv->ExceptionClear();
@@ -478,7 +478,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved)
     jint ret = globalEnv->RegisterNatives(clazz, methods,
         sizeof(methods) / sizeof(JNINativeMethod));
     if (ret != JNI_OK) {
-        nlog("RegisterNatives FAILED");
+        LOGE("RegisterNatives FAILED");
         return ret;
     }
 

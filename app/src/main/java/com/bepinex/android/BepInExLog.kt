@@ -1,6 +1,7 @@
 package com.bepinex.android
 
 import android.content.Context
+import com.bepinex.android.log.RotatingCapture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,10 +11,9 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.ArrayBlockingQueue
 
 object BepInExLog {
-
-    private const val MAX_LOGCAT_CHUNK_BYTES = 4L * 1024L * 1024L
 
     private val cache = BatchedLogBuffer<LogEntry>(
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -21,7 +21,8 @@ object BepInExLog {
     val entries: StateFlow<List<LogEntry>> = cache.entries
 
     private val writeLock = Any()
-    private var logFile: File? = null
+    private val diskQueue = ArrayBlockingQueue<String>(256)
+    private var diskStarted = false
     private val dateFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private var crashHandlerInstalled = false
 
@@ -36,7 +37,11 @@ object BepInExLog {
     fun init(context: Context) {
         // Write log to external storage so we can adb pull it
         synchronized(writeLock) {
-            logFile = File(context.getExternalFilesDir(null), "bepinex_launcher.log")
+            if (!diskStarted) {
+                val file = File(context.getExternalFilesDir(null), "bepinex_launcher.log")
+                Thread({ writeLog(file) }, "launcher-log-writer").apply { isDaemon = true }.start()
+                diskStarted = true
+            }
         }
         installCrashHandler(context)
         // Also capture native logcat for crash diagnosis
@@ -62,24 +67,11 @@ object BepInExLog {
                     arrayOf("logcat", "-v", "threadtime", "-T", "1", "--pid=$pid")
                 )
                 logcatProcess.set(process)
-                var output = FileOutputStream(logcatFile, true)
                 try {
-                    process.inputStream.bufferedReader().forEachLine { line ->
-                        val bytes = (line + "\n").toByteArray(Charsets.UTF_8)
-                        if (logcatFile.length() + bytes.size > MAX_LOGCAT_CHUNK_BYTES) {
-                            output.close()
-                            archiveFile.delete()
-                            if (!logcatFile.renameTo(archiveFile)) {
-                                logcatFile.copyTo(archiveFile, overwrite = true)
-                                logcatFile.delete()
-                            }
-                            output = FileOutputStream(logcatFile, true)
-                            output.write("=== continued launcher logcat ${Date()} ===\n".toByteArray())
-                        }
-                        output.write(bytes)
+                    RotatingCapture(logcatFile, archiveFile, "launcher").use { output ->
+                        process.inputStream.bufferedReader().forEachLine { line -> output.append(line) }
                     }
                 } finally {
-                    output.close()
                     process.destroy()
                     logcatProcess.compareAndSet(process, null)
                 }
@@ -142,12 +134,43 @@ object BepInExLog {
     /** Clear in-memory log entries */
     fun clear() = cache.clear()
 
+    /** Back pressure keeps memory bounded. Crash handlers always use their own synchronous files. */
+    private fun writeLog(file: File) {
+        val batch = ArrayList<String>(64)
+        while (true) {
+            try {
+                batch.add(diskQueue.take())
+                FileOutputStream(file, true).bufferedWriter().use { writer ->
+                    while (true) {
+                        diskQueue.drainTo(batch, 63)
+                        batch.forEach { writer.write(it) }
+                        writer.flush()
+                        batch.clear()
+                        batch.add(diskQueue.take())
+                    }
+                }
+            } catch (_: InterruptedException) {
+                continue
+            } catch (error: Exception) {
+                android.util.Log.w("BepInEx", "Cannot append launcher log", error)
+            } finally {
+                batch.clear()
+            }
+        }
+    }
+
     private fun log(level: Level, message: String) {
         synchronized(writeLock) {
             val timestamp = dateFormat.format(Date())
             cache.add(LogEntry(timestamp, level, LogMemoryLimits.preview(message)))
             // The disk log keeps the complete message, independent of the preview budget.
-            logFile?.appendText("[$timestamp] [${level.name}] $message\n")
+            if (diskStarted) {
+                try {
+                    diskQueue.put("[$timestamp] [${level.name}] $message\n")
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
         }
 
         // Output to logcat

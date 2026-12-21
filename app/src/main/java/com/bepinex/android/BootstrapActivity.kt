@@ -18,6 +18,9 @@ import android.widget.TextView
 import android.widget.Toast
 import com.bepinex.android.fusion.*
 import com.bepinex.android.log.GameLogcatCapture
+import com.bepinex.android.modpack.RuntimeCoordinator
+import com.bepinex.android.modpack.RuntimeLease
+import com.bepinex.android.GameDiagnosticSession.measure
 import com.bepinex.android.settings.AppSettings
 import top.canyie.pine.Pine
 import top.canyie.pine.callback.MethodHook
@@ -59,10 +62,10 @@ class BootstrapActivity : Activity() {
         /** Per-process: guard against re-installing base hooks on 2nd launch */
         private val baseHooksInstalled = AtomicBoolean(false)
         private val bootstrapStarted = AtomicBoolean(false)
+        @Volatile private var lease: RuntimeLease? = null
     }
 
     private var preparedConfig: FusionConfig? = null
-    private var targetPackage: String? = null
 
     private var tvStep: TextView? = null
     private var tvDetail: TextView? = null
@@ -99,7 +102,7 @@ class BootstrapActivity : Activity() {
 
         val targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE)
         tvDetail?.text = targetPackage
-        if (targetPackage.isNullOrEmpty()) {
+        if (targetPackage == null || targetPackage !in GameDetector.SUPPORTED_PACKAGES) {
             failAndFinish("No target package specified!")
             return
         }
@@ -107,11 +110,12 @@ class BootstrapActivity : Activity() {
         // Also reject duplicate intents/activity recreation before copying assets or
         // touching a runtime already mapped by the first bootstrap in this process.
         if (!bootstrapStarted.compareAndSet(false, true)) {
-            failAndFinish("Game runtime already started. Launch again from the launcher.")
+            Toast.makeText(this, "Game runtime already started. Launch again from the launcher.", Toast.LENGTH_LONG).show()
+            finish()
             return
         }
         BepInExLog.i("=== Bootstrap: $targetPackage ===")
-        GameDiagnosticSession.start(this, targetPackage, intent.getStringExtra(EXTRA_ACTIVE_MODPACK))
+        GameDiagnosticSession.start(this, targetPackage, intent)
         GameLogcatCapture.start(targetPackage)
 
         Thread({
@@ -123,8 +127,8 @@ class BootstrapActivity : Activity() {
     // Bootstrap flow
 
     private fun runBootstrapFlow(packageName: String) {
-        this.targetPackage = packageName
         val targetPackage = packageName
+        lease = RuntimeLease.acquire(BepInExPaths.getGameRootDir(packageName))
 
         // 1. Resolve game launcher
         updateProgress(getString(R.string.bootstrap_status_preparing), "", 5)
@@ -146,23 +150,64 @@ class BootstrapActivity : Activity() {
         BepInExLog.i("Game context: ${gameContext.packageCodePath}")
 
         // 3. Prepare Fusion state (paths, extract zips, copy data, detect version)
-        val useUnstripped = AppSettings.isUseUnstrippedLibUnity(this)
-        val disableTieredCompilation = AppSettings.isTieredCompilationDisabled(this)
+        val useUnstripped = intent.getBooleanExtra("launch.unstripped", true)
+        val disableTieredCompilation = intent.getBooleanExtra("launch.noTiered", false)
         BepInExLog.i("Use unstripped libunity: $useUnstripped")
         BepInExLog.i("Disable tiered compilation: $disableTieredCompilation")
         preparedConfig = prepareFusionState(targetPackage, gameContext, useUnstripped, disableTieredCompilation)
 
-        // 4. Register game native libraries (match FusionCore: no exclusions)
-        updateProgress(getString(R.string.bootstrap_status_registering_libraries), "", 60)
-        val gameLibDir = gameContext.applicationInfo.nativeLibraryDir
-        File(gameLibDir).listFiles()?.forEach { file ->
-            val name = file.name
-            if (name.startsWith("lib") && name.endsWith(".so") && name.length > 6) {
-                val libName = name.substring(3, name.length - 3)
-                NativeLibraryManager.addGameLibrary(libName)
-            }
-        }
+        measure("pine") { installBaseHooks(gameContext, targetPackage) }
+        val launcherClassName = launcher.className
+        updateProgress(getString(R.string.bootstrap_status_installing_hooks), "", 85)
+        installLauncherOnCreateHook(gameContext.classLoader, launcherClassName)
 
+        // 7. Start the registered stub via InstrumentationHooks
+        updateProgress(getString(R.string.bootstrap_status_launching), "", 95)
+        try {
+            ensureLaunchDisplay()
+            val launcherClass = gameContext.classLoader.loadClass(launcherClassName)
+            BepInExLog.i("Starting game launcher: ${launcherClass.name}")
+            measure("fusionSetup") { initializeFusion() }
+
+            runOnMainThread {
+                try {
+                    val intent = Intent(this, launcherClass).apply {
+                        putExtra(InstrumentationHooks.EXTRA_TARGET_ORIENTATION, targetOrientation)
+                    }
+                    val wrapped = Intent(this, StubActivity::class.java).apply {
+                        putExtra(InstrumentationHooks.EXTRA_IS_DYNAMIC_ACTIVITY, true)
+                        putExtra(InstrumentationHooks.EXTRA_ORIGINAL_INTENT, intent)
+                        putExtra(InstrumentationHooks.EXTRA_TARGET_ORIENTATION, targetOrientation)
+                    }
+                    startActivity(wrapped)
+                    GameDiagnosticSession.handoff()
+                    finish()
+                } catch (t: Throwable) {
+                    failAndFinish("Failed to start game: ${t.message}")
+                }
+            }
+        } catch (e: Exception) {
+            throw IllegalStateException("Failed to load launcher class: $launcherClassName", e)
+        }
+    }
+
+    /**
+     * ActivityThread crashes deep inside ContextImpl when a task is launched
+     * with an invalid display id (common in clones, secondary users and OEM
+     * split-screen implementations). Fail before Unity is touched so the
+     * launcher can report a useful error and the process stays recoverable.
+     */
+    private fun ensureLaunchDisplay() {
+        val manager = getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
+            ?: throw IllegalStateException("Display service is unavailable")
+        val display = manager.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            ?: throw IllegalStateException(
+                "No default display is available. Exit split-screen/clone mode and retry."
+            )
+        BepInExLog.i("Launch display: id=${display.displayId}, state=${display.state}")
+    }
+
+    private fun installBaseHooks(gameContext: Context, targetPackage: String) {
         // 5. Install base Pine hooks
         if (baseHooksInstalled.compareAndSet(false, true)) {
             updateProgress(getString(R.string.bootstrap_status_installing_hooks), "", 70)
@@ -195,7 +240,14 @@ class BootstrapActivity : Activity() {
                 BepInExLog.i("  [3/5] done (${System.currentTimeMillis() - t0}ms)")
 
                 BepInExLog.i("  [4/5] UnityPlayerHooks...")
-                UnityPlayerHooks.installHooks(gameContext, applicationContext)
+                val app = applicationContext
+                val owner = intent.getStringExtra(EXTRA_ACTIVE_MODPACK)
+                val sessionId = intent.getStringExtra("launch.id")
+                UnityPlayerHooks.installHooks(gameContext, app, intent) {
+                    RuntimeCoordinator.saveAsync(app, targetPackage, owner, checkOwner = true, sessionId = sessionId)
+                    lease?.close()
+                    lease = null
+                }
                 BepInExLog.i("  [4/5] done (${System.currentTimeMillis() - t0}ms)")
 
                 // Android 14 rejects Toasts attributed to the game package (this
@@ -215,61 +267,11 @@ class BootstrapActivity : Activity() {
         } else {
             BepInExLog.i("Base hooks already installed, skipping")
         }
-
-        // 6. Hook game launcher's onCreate (optional -- some launchers inherit it)
-        updateProgress(getString(R.string.bootstrap_status_installing_hooks), "", 85)
-        val launcherClassName = launcher.className
-        installLauncherOnCreateHook(gameContext, gameContext.classLoader, launcherClassName)
-
-        // 7. Start the registered stub via InstrumentationHooks
-        updateProgress(getString(R.string.bootstrap_status_launching), "", 95)
-        try {
-            ensureLaunchDisplay()
-            val launcherClass = gameContext.classLoader.loadClass(launcherClassName)
-            BepInExLog.i("Starting game launcher: ${launcherClass.name}")
-            initializeFusion(null, null)
-
-            runOnMainThread {
-                try {
-                    val intent = Intent(this, launcherClass).apply {
-                        putExtra(InstrumentationHooks.EXTRA_TARGET_ORIENTATION, targetOrientation)
-                    }
-                    val wrapped = Intent(this, StubActivity::class.java).apply {
-                        putExtra(InstrumentationHooks.EXTRA_IS_DYNAMIC_ACTIVITY, true)
-                        putExtra(InstrumentationHooks.EXTRA_ORIGINAL_INTENT, intent)
-                        putExtra(InstrumentationHooks.EXTRA_TARGET_ORIENTATION, targetOrientation)
-                    }
-                    startActivity(wrapped)
-                    finish()
-                } catch (t: Throwable) {
-                    failAndFinish("Failed to start game: ${t.message}")
-                }
-            }
-        } catch (e: Exception) {
-            throw IllegalStateException("Failed to load launcher class: $launcherClassName", e)
-        }
-    }
-
-    /**
-     * ActivityThread crashes deep inside ContextImpl when a task is launched
-     * with an invalid display id (common in clones, secondary users and OEM
-     * split-screen implementations). Fail before Unity is touched so the
-     * launcher can report a useful error and the process stays recoverable.
-     */
-    private fun ensureLaunchDisplay() {
-        val manager = getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
-            ?: throw IllegalStateException("Display service is unavailable")
-        val display = manager.getDisplay(android.view.Display.DEFAULT_DISPLAY)
-            ?: throw IllegalStateException(
-                "No default display is available. Exit split-screen/clone mode and retry."
-            )
-        BepInExLog.i("Launch display: id=${display.displayId}, state=${display.state}")
     }
 
     // Launcher onCreate hook
 
     private fun installLauncherOnCreateHook(
-        gameContext: Context,
         gameClassLoader: ClassLoader,
         launcherClassName: String
     ): Boolean {
@@ -301,14 +303,6 @@ class BootstrapActivity : Activity() {
                     } catch (e: Exception) {
                         BepInExLog.w("Failed to set currentActivity: ${e.message}")
                     }
-
-                    val bundle = if (callFrame.args.isNotEmpty() &&
-                        callFrame.args[0] is Bundle) {
-                        callFrame.args[0] as Bundle
-                    } else null
-
-                    try { initializeFusion(activity, bundle) }
-                    catch (t: Throwable) { BepInExLog.e("initializeFusion failed", t) }
                 }
             })
 
@@ -323,14 +317,11 @@ class BootstrapActivity : Activity() {
 
     // Initialize Fusion
 
-    private fun initializeFusion(launcherActivity: Activity?, bundle: Bundle?) {
+    private fun initializeFusion() {
         if (!fusionInitialized.compareAndSet(false, true)) return
 
         val config = preparedConfig
             ?: throw IllegalStateException("Fusion config was not prepared!")
-
-        val launcherName = launcherActivity?.javaClass?.name ?: "pre-launch"
-        BepInExLog.i("=== initializeFusion for $launcherName ===")
 
         try {
             NativeLibraryManager.addFusionLibrary("main")
@@ -339,49 +330,11 @@ class BootstrapActivity : Activity() {
             NativeLibraryManager.addDataLibrary("unity")
             NativeLibraryManager.setupLibraryHooks(config)
 
-            // Hook game onDestroy to copy logs to modpack folder on exit
-            hookOnDestroyForLogCopy(launcherActivity)
-
             val stagedFile = FusionConfigStore.write(this, config)
             BepInExLog.i("Fusion config staged: ${stagedFile.absolutePath}")
         } catch (t: Throwable) {
             BepInExLog.e("Failed to initialize Fusion", t)
             throw IllegalStateException("Failed to initialize Fusion", t)
-        }
-    }
-
-    /**
-     * Hook game Activity.onDestroy() to copy BepInEx logs to modpack folder
-     * when the game exits.
-     */
-    private fun hookOnDestroyForLogCopy(activity: Activity?) {
-        try {
-            if (activity == null) return
-            val pkg = targetPackage ?: return
-            val activeModpack = intent.getStringExtra(EXTRA_ACTIVE_MODPACK)
-            if (activeModpack.isNullOrEmpty()) return
-
-            val onDestroyMethod = activity.javaClass.declaredMethods.firstOrNull { method ->
-                method.name == "onDestroy" && method.parameterTypes.isEmpty()
-            } ?: return
-
-            onDestroyMethod.isAccessible = true
-            Pine.hook(onDestroyMethod, object : top.canyie.pine.callback.MethodHook() {
-                override fun afterCall(callFrame: top.canyie.pine.Pine.CallFrame) {
-                    BepInExLog.i("Game onDestroy - copying logs to modpack folder")
-                    try {
-                        com.bepinex.android.modpack.RuntimeCoordinator.saveAsync(
-                            applicationContext, pkg, activeModpack, checkOwner = true
-                        )
-                        BepInExLog.i("Scheduled runtime save for modpack: $activeModpack")
-                    } catch (t: Throwable) {
-                        BepInExLog.e("Failed to persist logs on destroy", t)
-                    }
-                }
-            })
-            BepInExLog.i("Hooked onDestroy for log copy to modpack: $activeModpack")
-        } catch (t: Throwable) {
-            BepInExLog.e("Failed to hook onDestroy for log copy", t)
         }
     }
 
@@ -420,15 +373,11 @@ class BootstrapActivity : Activity() {
         // Extract BepInEx to external storage
         updateProgress(getString(R.string.bootstrap_status_extracting_runtime), "Preparing mod framework", 15)
         val fileExtractor = FileExtractor(this)
-        fileExtractor.extractBepInExIfNeeded(targetPackage) { status ->
-            BepInExLog.i(status)
-        }
-        fileExtractor.installLauncherUiPlugin(targetPackage)
-
-        // Extract dotnet to internal storage
-        updateProgress(getString(R.string.bootstrap_status_extracting_runtime), "", 25)
-        fileExtractor.extractDotnetIfNeeded(targetPackage) { status ->
-            BepInExLog.i(status)
+        measure("framework") {
+            fileExtractor.extractBepInExIfNeeded(targetPackage) { BepInExLog.i(it) }
+            fileExtractor.stageLauncherUiPlugin(targetPackage)
+            updateProgress(getString(R.string.bootstrap_status_extracting_runtime), "", 25)
+            fileExtractor.extractDotnetIfNeeded(targetPackage) { BepInExLog.i(it) }
         }
 
         val bepInExDir = BepInExPaths.getBepInExDir(targetPackage)
@@ -439,8 +388,11 @@ class BootstrapActivity : Activity() {
         // so a new libil2cpp.so is not paired with the previous global-metadata.dat.
         val copiedData = BepInExPaths.getCopiedDataDir(filesDir, targetPackage)
         val gameStamp = readInstalledGameStamp(targetPackage)
-        val copyReason = ensureGameDataCopied(gameContext, copiedData, gameStamp)
-        applyMetadataOverride(dataOnSdCard, copiedData, gameStamp, copyReason)
+        measure("gameData") {
+            val copyReason = ensureGameDataCopied(gameContext, copiedData, gameStamp)
+            GameDiagnosticSession.metric("gameData.cache", copyReason)
+            applyMetadataOverride(dataOnSdCard, copiedData, gameStamp, copyReason)
+        }
 
         // Detect Unity version from game data (FusionCore VersionLookup)
         updateProgress(getString(R.string.bootstrap_status_detecting_version), "", 45)
@@ -453,8 +405,10 @@ class BootstrapActivity : Activity() {
             updateProgress(getString(R.string.bootstrap_status_downloading_libunity), "", 52)
             BepInExLog.i("Preparing unstripped libunity.so...")
             val unstrippedDir = File(File(appDataDir, "libunity"), "unstripped")
-            val downloadedLibUnity = LibUnityDownloader.ensureLibUnity(this, unstrippedDir) { detail ->
-                updateProgress(getString(R.string.bootstrap_status_downloading_libunity), detail, 52)
+            val downloadedLibUnity = measure("libunity") {
+                LibUnityDownloader.ensureLibUnity(this, unstrippedDir) { detail ->
+                    updateProgress(getString(R.string.bootstrap_status_downloading_libunity), detail, 52)
+                }
             }
             if (downloadedLibUnity == null) {
                 BepInExLog.w("Unstripped libunity unavailable; using the game's original libunity.so")
@@ -471,8 +425,10 @@ class BootstrapActivity : Activity() {
         updateProgress(getString(R.string.bootstrap_status_preparing_unity_libraries), "", 50)
         val unityLibsDir = File(bepInExDir, "unity-libs")
         BepInExLog.i("Ensuring unity base libraries for Unity $unityVersion...")
-        val unityLibsReady = UnityLibsDownloader.ensureLibraries(unityLibsDir, unityVersion) { detail ->
-            updateProgress(getString(R.string.bootstrap_status_preparing_unity_libraries), detail, 50)
+        val unityLibsReady = measure("unityLibraries") {
+            UnityLibsDownloader.ensureLibraries(unityLibsDir, unityVersion) { detail ->
+                updateProgress(getString(R.string.bootstrap_status_preparing_unity_libraries), detail, 53)
+            }
         }
         if (!unityLibsReady) {
             BepInExLog.w("Failed to download unity base libraries  -- disabling auto-download in BepInEx.cfg")
@@ -483,10 +439,10 @@ class BootstrapActivity : Activity() {
         // Apply active modpack (or clear for vanilla mode) with per-modpack state persistence
         updateProgress(getString(R.string.bootstrap_status_preparing), "", 55)
         val activeModpack = intent.getStringExtra(EXTRA_ACTIVE_MODPACK)
-        kotlinx.coroutines.runBlocking {
-            check(com.bepinex.android.modpack.RuntimeCoordinator.switch(
-                applicationContext, targetPackage, activeModpack
-            )) { "Failed to prepare modpack runtime" }
+        measure("deployment") {
+            RuntimeCoordinator.deployForLaunch(targetPackage, activeModpack,
+                intent.getStringExtra("launch.previous"), intent.getStringExtra("launch.id"))
+            GameDiagnosticSession.increment("deployments")
         }
 
         // Keep this APK's BepInEx assemblies, then add only the modpack's extra
@@ -499,7 +455,7 @@ class BootstrapActivity : Activity() {
         }
         fileExtractor.mergeModpackCoreExtras(targetPackage, modpackCore)
 
-        // Register game native libraries (match FusionCore: no exclusions)
+        updateProgress(getString(R.string.bootstrap_status_registering_libraries), "", 60)
         File(gameLibDir).listFiles()?.forEach { file ->
             val name = file.name
             if (name.startsWith("lib") && name.endsWith(".so") && name.length > 6) {
@@ -815,6 +771,12 @@ class BootstrapActivity : Activity() {
     }
 
     private fun failAndFinish(message: String, error: Throwable? = null) {
+        if (!fusionInitialized.get()) {
+            lease?.close()
+            lease = null
+        }
+        GameDiagnosticSession.metric("bootstrapFailed", true)
+        GameDiagnosticSession.checkpoint()
         if (error != null) BepInExLog.e(message, error) else BepInExLog.e(message)
         runOnMainThread {
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()

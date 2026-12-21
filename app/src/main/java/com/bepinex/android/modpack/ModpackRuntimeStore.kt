@@ -33,7 +33,9 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
         if (marker.isFile) readProperties(marker).getProperty("owner").orEmpty().ifEmpty { null }
         else fallback
 
-    fun save(expectedOwner: String?) {
+    fun save(expectedOwner: String?, expectedSession: String? = null) {
+        val state = if (marker.isFile) readProperties(marker) else null
+        if (expectedSession != null && state?.getProperty("session") != expectedSession) return
         val actual = owner(expectedOwner)
         if (actual != expectedOwner) return
         if (!marker.isFile && !File(runtime, "config").isDirectory) return
@@ -47,7 +49,9 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
         }
     }
 
-    fun apply(target: String?, fallbackOwner: String?, disabled: Set<String>, plugin: File) {
+    @JvmOverloads
+    fun apply(target: String?, fallbackOwner: String?, disabled: Set<String>, plugin: File,
+              sessionId: String? = null) {
         val previous = owner(fallbackOwner)
         val source = stateRoot(target)
         require(target == null || File(source, "modpack.json").isFile) { "Modpack is missing: $target" }
@@ -81,6 +85,7 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
             }
             writeProperties(File(staged, STATE_FILE), Properties().apply {
                 setProperty("owner", target.orEmpty())
+                if (sessionId != null) setProperty("session", sessionId)
                 setProperty("extra.count", newExtras.size.toString())
                 newExtras.forEachIndexed { index, path -> setProperty("extra.$index", path) }
             })

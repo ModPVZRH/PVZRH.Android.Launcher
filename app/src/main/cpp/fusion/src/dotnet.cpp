@@ -13,6 +13,7 @@
 #include <android/log.h>
 
 #define LOG_TAG "Fusion/DotNet"
+#include "startup_timing.h"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
@@ -79,22 +80,23 @@ static std::vector<std::string> scan_dlls(const std::string &dir)
 
 bool dotnet_start_runtime()
 {
-    __android_log_write(ANDROID_LOG_ERROR, "FusionB", "dotnet_start_runtime enter");
+    __android_log_write(ANDROID_LOG_INFO, "FusionB", "dotnet_start_runtime enter");
+    StartupTiming clr("coreclr");
     LOGI("=== Starting CoreCLR + BepInEx ===");
 
     /* Resolve CoreCLR */
-    __android_log_write(ANDROID_LOG_ERROR, "FusionB", "dotnet: resolving coreclr");
+    __android_log_write(ANDROID_LOG_INFO, "FusionB", "dotnet: resolving coreclr");
     void *coreclr = dlopen("libcoreclr.so", RTLD_NOLOAD);
     if (!coreclr) {
         __android_log_write(ANDROID_LOG_ERROR, "FusionB", "dotnet: libcoreclr.so NOT loaded");
         return false;
     }
-    __android_log_write(ANDROID_LOG_ERROR, "FusionB", "dotnet: coreclr found");
+    __android_log_write(ANDROID_LOG_INFO, "FusionB", "dotnet: coreclr found");
 
     auto init_fn = (coreclr_initialize_fn)dlsym(coreclr, "coreclr_initialize");
     auto delegate_fn = (coreclr_create_delegate_fn)dlsym(coreclr, "coreclr_create_delegate");
-    __android_log_write(ANDROID_LOG_ERROR, "FusionB", init_fn ? "coreclr_initialize found" : "coreclr_initialize MISSING");
-    __android_log_write(ANDROID_LOG_ERROR, "FusionB", delegate_fn ? "coreclr_create_delegate found" : "coreclr_create_delegate MISSING");
+    __android_log_write(init_fn ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR, "FusionB", init_fn ? "coreclr_initialize found" : "coreclr_initialize MISSING");
+    __android_log_write(delegate_fn ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR, "FusionB", delegate_fn ? "coreclr_create_delegate found" : "coreclr_create_delegate MISSING");
     if (!init_fn || !delegate_fn) {
         return false;
     }
@@ -185,7 +187,7 @@ bool dotnet_start_runtime()
                      NUM_KEYS, propertyKeys, propertyValues, &host, &dom);
 
         { char buf[64]; snprintf(buf, sizeof(buf), "coreclr_initialize attempt %d rc=%d", attempt, rc);
-          __android_log_write(ANDROID_LOG_ERROR, "FusionB", buf); }
+          __android_log_write(rc >= 0 ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR, "FusionB", buf); }
 
         if (rc >= 0) break;
 
@@ -198,34 +200,31 @@ bool dotnet_start_runtime()
 
     if (rc >= 0) {
         LOGI("CoreCLR started (host=%p, domain=%u)", host, dom);
-        __android_log_write(ANDROID_LOG_ERROR, "FusionB", "CoreCLR started!");
+        __android_log_write(ANDROID_LOG_INFO, "FusionB", "CoreCLR started!");
     } else {
         LOGE("coreclr_initialize failed: 0x%x", rc);
         return false;
     }
 
+    clr.finish();
+    StartupTiming managed("managedEntry");
     /* Call BepInEx entry point — NextCoreEntrypoint.Start reads NEXT_* env vars. */
     void *bepInExEntry = nullptr;
     int entryRc = delegate_fn(host, dom,
         "BepInEx.Unity.IL2CPP",
         "BepInEx.Unity.IL2CPP.NextCoreEntrypoint", "Start",
         &bepInExEntry);
-    { char buf[160]; snprintf(buf, sizeof(buf), "delegate NextCoreEntrypoint.Start rc=%d", entryRc); __android_log_write(ANDROID_LOG_ERROR, "FusionB", buf); }
-    if (entryRc == 0 && bepInExEntry) {
-        __android_log_write(ANDROID_LOG_ERROR, "FusionB", "Found entry point!");
+    if (entryRc < 0 || !bepInExEntry) {
+        LOGE("Cannot bind NextCoreEntrypoint.Start (rc=%d). Check the packaged framework and .NET runtime.", entryRc);
+        return false;
     }
-
-    if (bepInExEntry) {
-        __android_log_write(ANDROID_LOG_ERROR, "FusionB", "Calling BepInEx entry...");
-        std::string bepinRoot = g_config.bepInExDir;
-        chdir(bepinRoot.c_str());
-        mkdir((bepinRoot + "/logs").c_str(), 0755);
-        typedef void (*entry_fn)();
-        ((entry_fn)bepInExEntry)();
-        __android_log_write(ANDROID_LOG_ERROR, "FusionB", "BepInEx done");
-    } else {
-        __android_log_write(ANDROID_LOG_ERROR, "FusionB", "No BepInEx entry found");
-    }
-
+    LOGI("Calling NextCoreEntrypoint.Start (rc=%d)", entryRc);
+    std::string bepinRoot = g_config.bepInExDir;
+    chdir(bepinRoot.c_str());
+    mkdir((bepinRoot + "/logs").c_str(), 0755);
+    typedef void (*entry_fn)();
+    ((entry_fn)bepInExEntry)();
+    managed.finish();
+    LOGI("NextCoreEntrypoint.Start returned");
     return true;
 }

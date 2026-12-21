@@ -96,16 +96,18 @@ object GameDetector {
             addIfNew(packageName, "package-name")
         }
 
-        val launchIntent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        @Suppress("DEPRECATION")
-        val activities = pm.queryIntentActivities(launchIntent, PackageManager.MATCH_ALL)
-        BepInExLog.i("Scanning ${activities.size} launchable apps for remaining games...")
-        for (resolveInfo in activities) {
-            val packageName = resolveInfo.activityInfo.packageName
-            if (packageName !in SUPPORTED_PACKAGES) continue
-            addIfNew(packageName, "launcher")
+        if (!foundPackages.containsAll(SUPPORTED_PACKAGES)) {
+            val launchIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            @Suppress("DEPRECATION")
+            val activities = pm.queryIntentActivities(launchIntent, PackageManager.MATCH_ALL)
+            BepInExLog.i("Scanning ${activities.size} launchable apps for remaining games...")
+            for (resolveInfo in activities) {
+                val packageName = resolveInfo.activityInfo.packageName
+                if (packageName !in SUPPORTED_PACKAGES) continue
+                addIfNew(packageName, "launcher")
+            }
         }
 
         BepInExLog.i("Found ${results.size} Unity IL2CPP game(s)")

@@ -192,22 +192,19 @@ class FileExtractor(private val context: Context) {
         BepInExPaths.isBepInExExtracted(packageName) &&
         BepInExPaths.isDotnetExtracted(context.filesDir, packageName)
 
-    /**
-     * Stage [ASSET_LAUNCHER_UI] from APK assets and copy it into BepInEx/plugins
-     * so BepInEx loads it. Safe to call on every bootstrap so the plugin can update.
-     */
-    fun installLauncherUiPlugin(packageName: String) {
+    /** Only the runtime transaction installs plugins in the live directory. */
+    fun stageLauncherUiPlugin(packageName: String) {
         val staged = stagedLauncherUiPlugin(packageName)
         staged.parentFile?.mkdirs()
+        val bytes = context.assets.open(ASSET_LAUNCHER_UI).use { it.readBytes() }
+        if (staged.isFile && staged.length() == bytes.size.toLong() && staged.readBytes().contentEquals(bytes)) return
+        val temp = File.createTempFile(".ui-", ".tmp", staged.parentFile)
         try {
-            context.assets.open(ASSET_LAUNCHER_UI).use { input ->
-                staged.outputStream().use { output -> input.copyTo(output) }
-            }
-        } catch (e: Exception) {
-            BepInExLog.e("Failed to stage $ASSET_LAUNCHER_UI", e)
-            return
+            temp.writeBytes(bytes)
+            check(temp.renameTo(staged)) { "Cannot stage $ASSET_LAUNCHER_UI" }
+        } finally {
+            temp.delete()
         }
-        copyStagedLauncherUiPlugin(packageName)
     }
 
     companion object {
@@ -216,22 +213,6 @@ class FileExtractor(private val context: Context) {
 
         fun stagedLauncherUiPlugin(packageName: String): File =
             File(BepInExPaths.getGameRootDir(packageName), "launcher/$ASSET_LAUNCHER_UI")
-
-        /**
-         * Copies the staged Launcher UI plugin into BepInEx/plugins.
-         * Call after any plugins-dir replace (modpack apply / vanilla clear).
-         */
-        fun copyStagedLauncherUiPlugin(packageName: String) {
-            val staged = stagedLauncherUiPlugin(packageName)
-            if (!staged.isFile) {
-                BepInExLog.w("LauncherUi plugin not staged at ${staged.absolutePath}")
-                return
-            }
-            val dest = File(BepInExPaths.getPluginsDir(packageName), ASSET_LAUNCHER_UI)
-            dest.parentFile?.mkdirs()
-            staged.copyTo(dest, overwrite = true)
-            BepInExLog.i("Installed LauncherUi BepInEx plugin: ${dest.absolutePath}")
-        }
     }
 
     /**

@@ -13,6 +13,7 @@
 #include <android/log.h>
 
 #define LOG_TAG "Fusion"
+#include "startup_timing.h"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
@@ -132,10 +133,12 @@ static bool stage_fusion_config(const FusionConfig &config)
     std::string patchedIl2CppPath = config.appDataDir + "/libil2cpp.so";
     LOGI("Patching il2cpp: %s -> %s (1MB pool)", gameIl2cppPath.c_str(), patchedIl2CppPath.c_str());
 
+    StartupTiming prepare("il2cpp");
     void *poolHandle = allocate_setup_injected_noload(
         gameIl2cppPath.c_str(),
         patchedIl2CppPath.c_str(),
         1024 * 1024);  // 1 MB code cave, load AFTER libunity
+    prepare.finish(poolHandle != nullptr);
     if (!poolHandle) {
         // Loading an unpatched image can leave Dobby branches pointing into a
         // non-writable ELF and later abort inside il2cpp. Stop here with a
@@ -175,16 +178,16 @@ static bool stage_fusion_config(const FusionConfig &config)
 /* One-shot hook on il2cpp_init — destroys hook, calls real init, starts CoreCLR. */
 static int il2cpp_init_hook(char *domain_name)
 {
-    __android_log_write(ANDROID_LOG_ERROR, "FusionB", "il2cpp_init HOOK FIRED!");
+    __android_log_write(ANDROID_LOG_INFO, "FusionB", "il2cpp_init HOOK FIRED!");
 
     /* 1. Destroy hook IMMEDIATELY (one-shot pattern) */
     il2cpp_destroy_init_hook();
-    __android_log_write(ANDROID_LOG_ERROR, "FusionB", "hook destroyed (one-shot)");
+    __android_log_write(ANDROID_LOG_INFO, "FusionB", "hook destroyed (one-shot)");
 
     /* 2. Call the real il2cpp_init (goes through Dobby's trampoline) */
     int result = il2cpp_init(domain_name);
     { char buf[64]; snprintf(buf, sizeof(buf), "real il2cpp_init returned %d", result);
-      __android_log_write(ANDROID_LOG_ERROR, "FusionB", buf); }
+      __android_log_write(ANDROID_LOG_INFO, "FusionB", buf); }
 
     /* 3. Set env vars for BepInEx 鈥?use libmain override paths */
     const char *il2cppPath = libmain_get_override_il2cpp_path();
@@ -197,16 +200,16 @@ static int il2cpp_init_hook(char *domain_name)
     setenv("TMPDIR", g_config.appDataDir.c_str(), 1);
     setenv("DOTNET_ReadyToRun", "0", 1);
     setenv("DOTNET_EnableWriteXorExecute", "0", 1);
-    __android_log_write(ANDROID_LOG_ERROR, "FusionB", "env vars set");
+    __android_log_write(ANDROID_LOG_INFO, "FusionB", "env vars set");
 
     /* 4. Start CoreCLR + BepInEx */
-    __android_log_write(ANDROID_LOG_ERROR, "FusionB", "calling dotnet_start_runtime...");
+    __android_log_write(ANDROID_LOG_INFO, "FusionB", "calling dotnet_start_runtime...");
     if (!dotnet_start_runtime()) {
         __android_log_write(ANDROID_LOG_ERROR, "FusionB", "dotnet_start_runtime FAILED");
         return result;
     }
 
-    __android_log_write(ANDROID_LOG_ERROR, "FusionB", "hook returning");
+    __android_log_write(ANDROID_LOG_INFO, "FusionB", "hook returning");
     return result;
 }
 

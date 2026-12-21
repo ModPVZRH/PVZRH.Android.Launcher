@@ -14,7 +14,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import com.bepinex.android.BepInExLog
 import com.bepinex.android.GameDiagnosticSession
-import com.bepinex.android.settings.AppSettings
+import android.content.Intent
 import top.canyie.pine.Pine
 import top.canyie.pine.callback.MethodHook
 import java.lang.reflect.Constructor
@@ -51,7 +51,7 @@ object UnityPlayerHooks {
      *
      * @param gameContext The game's package context (from createPackageContext)
      */
-    fun installHooks(gameContext: Context, fusionApplication: Context) {
+    fun installHooks(gameContext: Context, fusionApplication: Context, launch: Intent, onGameDestroyed: () -> Unit) {
         val classLoader = gameContext.classLoader
             ?: throw IllegalStateException("Game ClassLoader is null")
 
@@ -86,7 +86,7 @@ object UnityPlayerHooks {
         BepInExLog.i("Found ${constructors.size} UnityPlayer constructor(s) to hook")
 
         installKillHook(unityPlayerClass, gameContext.packageName)
-        installActivityContextHook(classLoader, gameContext, fusionApplication)
+        installActivityContextHook(classLoader, gameContext, fusionApplication, onGameDestroyed)
 
         // Find activity field on UnityPlayer (usually m_Activity)
         val activityFields = unityPlayerClass.declaredFields.filter { field ->
@@ -142,8 +142,7 @@ object UnityPlayerHooks {
                     // Launch log overlay after game is fully loaded
                     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                         try {
-                            val enabled = com.bepinex.android.settings.AppSettings
-                                .isFloatingLogInGameEnabled(act)
+                            val enabled = launch.getBooleanExtra("launch.logOverlay", false)
                             if (enabled) {
                                 com.bepinex.android.log.GameLogOverlay.show(act, gameContext.packageName)
                                 BepInExLog.i("Log overlay attached to game window")
@@ -152,7 +151,7 @@ object UnityPlayerHooks {
                             BepInExLog.e("Failed to launch log overlay", e)
                         }
                         try {
-                            val modMenu = com.bepinex.android.settings.AppSettings.isFloatingModMenuEnabled(act)
+                            val modMenu = launch.getBooleanExtra("launch.modMenu", true)
                             if (modMenu) {
                                 com.bepinex.android.bridge.BridgeServer.start(act, gameContext.packageName)
                                 BepInExLog.i("UI bridge server started")
@@ -227,7 +226,8 @@ object UnityPlayerHooks {
     private fun installActivityContextHook(
         gameClassLoader: ClassLoader,
         gameContext: Context,
-        fusionApplication: Context
+        fusionApplication: Context,
+        onGameDestroyed: () -> Unit
     ) {
         val method = Activity::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
             .apply { isAccessible = true }
@@ -256,6 +256,10 @@ object UnityPlayerHooks {
                 override fun afterCall(frame: Pine.CallFrame) {
                     val activity = frame.thisObject as? Activity ?: return
                     if (activity.javaClass.classLoader === gameClassLoader) {
+                        if (!activity.isChangingConfigurations &&
+                            activity.javaClass.name == com.bepinex.android.GameDetector.PVZ_LAUNCHER_ACTIVITY) {
+                            onGameDestroyed()
+                        }
                         com.bepinex.android.bridge.BridgeServer.stop()
                     }
                 }

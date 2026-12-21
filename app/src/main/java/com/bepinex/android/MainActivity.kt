@@ -34,6 +34,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.bepinex.android.log.BepInExLogReader
+import com.bepinex.android.modpack.RuntimeLease
 import com.bepinex.android.settings.AppSettings
 import com.bepinex.android.ui.navigation.BepInExNavHost
 import com.bepinex.android.ui.onboarding.OnboardingHost
@@ -498,6 +499,9 @@ class MainActivity : ComponentActivity() {
                     detectedGames.isNotEmpty() -> selectGame(detectedGames.first())
                     else -> {
                         selectedGame = null
+                        frameworkJob?.cancel()
+                        frameworkPackage = null
+                        isExtracting = false
                         isFrameworkReady = false
                         extractionError = null
                     }
@@ -516,59 +520,65 @@ class MainActivity : ComponentActivity() {
         ensureFramework(game.packageName)
     }
 
-    private fun refreshFrameworkReady(packageName: String?) {
-        isFrameworkReady = packageName != null && fileExtractor.isFrameworkReady(packageName)
-        if (isFrameworkReady) extractionError = null
-    }
+    private var frameworkJob: Job? = null
+    private var frameworkPackage: String? = null
 
     private fun ensureFramework(packageName: String, requestPermissionIfMissing: Boolean = false) {
-        refreshFrameworkReady(packageName)
-        if (isFrameworkReady || isExtracting) return
+        if (frameworkPackage != packageName) {
+            frameworkJob?.cancel()
+            isFrameworkReady = false
+            isExtracting = false
+            frameworkPackage = packageName
+        }
         if (!storagePermissionGranted) {
+            frameworkJob?.cancel()
+            isFrameworkReady = false
+            isExtracting = false
             extractionError = getString(R.string.framework_setup_failed_permission)
             if (requestPermissionIfMissing) requestStoragePermission()
             return
         }
-        startExtraction(packageName)
-    }
-
-    // Framework extraction
-
-    private fun startExtraction(packageName: String) {
-        if (isExtracting) return
-        isExtracting = true
-        extractionError = null
-        extractionStatus = getString(R.string.extracting)
-
-        scope.launch(Dispatchers.IO) {
+        if (frameworkJob?.isActive == true) return
+        frameworkJob = scope.launch {
             try {
-                fileExtractor.extractBepInExIfNeeded(packageName) { status ->
-                    scope.launch(Dispatchers.Main.immediate) { extractionStatus = status }
-                }
-                fileExtractor.extractDotnetIfNeeded(packageName) { status ->
-                    scope.launch(Dispatchers.Main.immediate) { extractionStatus = status }
-                }
-                BepInExLog.i("Framework extraction complete for $packageName")
-                withContext(Dispatchers.Main) {
-                    refreshFrameworkReady(packageName)
-                    if (!isFrameworkReady) {
-                        extractionError = getString(R.string.framework_setup_failed)
+                val ready = withContext(Dispatchers.IO) { fileExtractor.isFrameworkReady(packageName) }
+                if (selectedGame?.packageName != packageName) return@launch
+                isFrameworkReady = ready
+                extractionError = null
+                if (ready) return@launch
+                isExtracting = true
+                extractionStatus = getString(R.string.extracting)
+                val job = coroutineContext.job
+                val progress: (String) -> Unit = { text ->
+                    scope.launch(Dispatchers.Main.immediate) {
+                        if (job.isActive && selectedGame?.packageName == packageName) extractionStatus = text
                     }
                 }
-            } catch (e: Exception) {
-                BepInExLog.e("Extraction failed", e)
-                withContext(Dispatchers.Main) {
-                    refreshFrameworkReady(packageName)
-                    extractionError = if (!storagePermissionGranted) {
-                        getString(R.string.framework_setup_failed_permission)
-                    } else {
-                        getString(R.string.framework_setup_failed)
+                val installed = withContext(Dispatchers.IO) {
+                    RuntimeLease.acquire(BepInExPaths.getGameRootDir(packageName)).use {
+                        fileExtractor.extractBepInExIfNeeded(packageName, progress)
+                        fileExtractor.extractDotnetIfNeeded(packageName, progress)
+                        fileExtractor.stageLauncherUiPlugin(packageName)
+                        fileExtractor.isFrameworkReady(packageName)
                     }
                 }
-            }
-            withContext(Dispatchers.Main) {
-                isExtracting = false
-                extractionStatus = ""
+                if (selectedGame?.packageName == packageName) {
+                    isFrameworkReady = installed
+                    if (!installed) extractionError = getString(R.string.framework_setup_failed)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (selectedGame?.packageName == packageName) {
+                    BepInExLog.e("Framework setup failed", error)
+                    isFrameworkReady = false
+                    extractionError = getString(R.string.framework_setup_failed)
+                }
+            } finally {
+                if (isActive && selectedGame?.packageName == packageName) {
+                    isExtracting = false
+                    extractionStatus = ""
+                }
             }
         }
     }

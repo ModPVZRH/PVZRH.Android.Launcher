@@ -2,7 +2,15 @@ package com.bepinex.android
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Environment
+import android.os.SystemClock
+import com.bepinex.android.modpack.ModpackManager
+import com.bepinex.android.settings.AppSettings
+import java.util.UUID
 import android.content.Intent
 import android.os.Process
 import kotlinx.coroutines.Dispatchers
@@ -19,19 +27,44 @@ object GameProcessLauncher {
         activity: Activity,
         packageName: String,
         modpackName: String?,
-        prepareRuntime: suspend () -> Unit = {}
+        shortcut: Boolean = false
     ): Boolean = withContext(Dispatchers.Main.immediate) {
         // MainActivity and shortcut launches share this gate in the launcher process.
         if (!launching.compareAndSet(false, true)) return@withContext false
         try {
-            withContext(Dispatchers.IO) {
-                stopPreviousGame(activity.applicationContext)
-                prepareRuntime()
+            val start = SystemClock.elapsedRealtimeNanos()
+            val session = UUID.randomUUID().toString()
+            val stopNanos = withContext(Dispatchers.IO) {
+                val context = activity.applicationContext
+                require(packageName in GameDetector.SUPPORTED_PACKAGES) { "Unsupported game" }
+                val storageGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Environment.isExternalStorageManager()
+                } else {
+                    context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                        PackageManager.PERMISSION_GRANTED
+                }
+                check(storageGranted) { context.getString(R.string.framework_setup_failed_permission) }
+                val info = context.packageManager.getActivityInfo(
+                    ComponentName(packageName, GameDetector.PVZ_LAUNCHER_ACTIVITY), 0)
+                check(info.enabled && info.applicationInfo.enabled) { "Game is disabled" }
+                ModpackManager().validateTarget(packageName, modpackName)
+                val beforeStop = SystemClock.elapsedRealtimeNanos()
+                stopPreviousGame(context)
+                SystemClock.elapsedRealtimeNanos() - beforeStop
             }
             if (activity.isFinishing || activity.isDestroyed) return@withContext false
             activity.startActivity(Intent(activity, BootstrapActivity::class.java).apply {
                 // Discard Android's saved activities for the previous native runtime.
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                putExtra("launch.id", session)
+                putExtra("launch.source", if (shortcut) "shortcut" else "main")
+                putExtra("launch.start", start)
+                putExtra("launch.stop", stopNanos)
+                putExtra("launch.unstripped", AppSettings.isUseUnstrippedLibUnity(activity))
+                putExtra("launch.noTiered", AppSettings.isTieredCompilationDisabled(activity))
+                putExtra("launch.logOverlay", AppSettings.isFloatingLogInGameEnabled(activity))
+                putExtra("launch.modMenu", AppSettings.isFloatingModMenuEnabled(activity))
+                putExtra("launch.previous", AppSettings.getActiveModpack(activity, packageName))
                 putExtra(BootstrapActivity.EXTRA_TARGET_PACKAGE, packageName)
                 modpackName?.let { putExtra(BootstrapActivity.EXTRA_ACTIVE_MODPACK, it) }
             })

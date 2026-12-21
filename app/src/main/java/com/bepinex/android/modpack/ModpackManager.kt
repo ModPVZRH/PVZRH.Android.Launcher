@@ -313,7 +313,12 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
     }
 
     fun renameModpack(packageName: String, oldName: String, newName: String): Boolean =
-        runtimeStore(packageName).locked { renameModpackLocked(packageName, oldName, newName) }
+        runtimeStore(packageName).locked {
+            if (owner(null) != oldName) renameModpackLocked(packageName, oldName, newName)
+            else runCatching {
+                RuntimeLease.acquire(gameRoot(packageName)).use { renameModpackLocked(packageName, oldName, newName) }
+            }.getOrDefault(false)
+        }
 
     private fun renameModpackLocked(packageName: String, oldName: String, newName: String): Boolean {
         val safeNewName = normalizeModpackName(newName)
@@ -828,18 +833,44 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
         listMods(packageName, modpackName).size
 
     // Runtime operations are serialized across launcher and game processes by the store.
+    /** Read-only, including for legacy packs. Never let readMeta's repair fallback hide invalid JSON. */
+    internal fun validateTarget(packageName: String, name: String?): Set<String> {
+        require(packageName in com.bepinex.android.GameDetector.SUPPORTED_PACKAGES) { "Unsupported game" }
+        if (name == null) return emptySet()
+        require(name.isNotBlank() && name != "." && name != ".." && name == normalizeModpackName(name) &&
+            name.none { it.isISOControl() }) { "Invalid modpack name" }
+        val root = getModpacksDir(packageName).canonicalFile
+        val metadata = getMetaFile(packageName, name)
+        require(metadata.canonicalFile.parentFile?.parentFile == root && metadata.isFile) {
+            "Modpack is missing: $name"
+        }
+        val json = try {
+            JSONObject(metadata.readText())
+        } catch (error: Exception) {
+            throw IllegalArgumentException("Invalid modpack metadata: $name", error)
+        }
+        require((!json.has("mods") || json.optJSONObject("mods") != null) &&
+            (!json.has(DISABLED_DLLS_KEY) || json.optJSONArray(DISABLED_DLLS_KEY) != null) &&
+            json.optString("packageName", packageName) == packageName) { "Invalid modpack metadata: $name" }
+        return syncedMods(packageName, name, parseMods(json)).filterValues { !it.enabled }.keys
+    }
+
     internal fun activeRuntimeModpack(packageName: String, fallback: String?): String? =
         runtimeStore(packageName).locked { owner(fallback) }
 
-    internal fun switchRuntimeBlocking(packageName: String, from: String?, to: String?) {
-        runtimeStore(packageName).locked {
-            val disabled = to?.let { readMeta(packageName, it)?.disabledDlls }.orEmpty()
-            apply(to, from, disabled, FileExtractor.stagedLauncherUiPlugin(packageName))
+    internal fun switchRuntimeBlocking(packageName: String, from: String?, to: String?, sessionId: String? = null) {
+        fun deploy() = runtimeStore(packageName).locked {
+            val disabled = validateTarget(packageName, to)
+            val plugin = File(gameRoot(packageName), "launcher/${FileExtractor.ASSET_LAUNCHER_UI}")
+            if (sessionId != null) check(plugin.isFile) { "Missing Launcher UI plugin" }
+            apply(to, from, disabled, plugin, sessionId)
         }
+        // Bootstrap already holds the lease for the life of this process.
+        if (sessionId != null) deploy() else RuntimeLease.acquire(gameRoot(packageName)).use { deploy() }
     }
 
-    internal fun persistRuntimeState(packageName: String, modpackName: String?) {
-        runtimeStore(packageName).locked { save(modpackName) }
+    internal fun persistRuntimeState(packageName: String, modpackName: String?, sessionId: String? = null) {
+        runtimeStore(packageName).locked { save(modpackName, sessionId) }
     }
 
     private fun runtimeStore(packageName: String) =

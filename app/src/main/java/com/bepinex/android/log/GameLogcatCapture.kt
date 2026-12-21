@@ -1,6 +1,7 @@
 package com.bepinex.android.log
 
 import com.bepinex.android.BepInExPaths
+import com.bepinex.android.GameDiagnosticSession
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Date
@@ -14,7 +15,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object GameLogcatCapture {
 
-    private const val MAX_CHUNK_BYTES = 4L * 1024L * 1024L
+    private val errorPriority = Regex("\\s[EF]\\s")
 
     private val processRef = AtomicReference<Process?>(null)
     private val threadRef = AtomicReference<Thread?>(null)
@@ -46,25 +47,13 @@ object GameLogcatCapture {
             }
             processRef.set(proc)
             try {
-                var output = FileOutputStream(outFile, true)
-                try {
+                RotatingCapture(outFile, BepInExPaths.getLogcatCaptureArchiveFile(packageName), "game").use { output ->
                     proc.inputStream.bufferedReader().forEachLine { line ->
-                        val bytes = (line + "\n").toByteArray(Charsets.UTF_8)
-                        if (outFile.length() + bytes.size > MAX_CHUNK_BYTES) {
-                            output.close()
-                            rotateChunk(packageName, outFile)
-                            output = FileOutputStream(outFile, true)
-                            output.write("=== continued game logcat ${Date()} ===\n".toByteArray())
-                        }
-                        // Capture all tags in this process, including Fusion, Dobby and CoreCLR.
-                        output.write(bytes)
-                        if (isRelevant(line)) {
-                            output.flush()
-                            try { output.fd.sync() } catch (_: Exception) { }
-                        }
+                        val sync = isRelevant(line)
+                        output.append(line, sync)
+                        if (sync) GameDiagnosticSession.countLogcatSync()
+                        GameDiagnosticSession.observeLog(line)
                     }
-                } finally {
-                    output.close()
                 }
                 val errors = proc.errorStream.bufferedReader().use { it.readText() }
                 if (errors.isNotBlank()) outFile.appendText("\n[logcat stderr]\n$errors")
@@ -88,7 +77,7 @@ object GameLogcatCapture {
     fun isRelevant(line: String): Boolean {
         val lower = line.lowercase()
         if (lower.contains("fatal exception")) return true
-        if (Regex("\\s[EF]\\s").containsMatchIn(line)) return true
+        if (errorPriority.containsMatchIn(line)) return true
         if (lower.contains("abort message:") || lower.contains("unhandled exception")) return true
         if (lower.contains("[error") || lower.contains("[fatal")) return true
         if (lower.contains("notsupportedexception")) return true
@@ -103,16 +92,7 @@ object GameLogcatCapture {
         ) {
             return true
         }
-        return Regex("\\sE\\s+Unity\\b").containsMatchIn(line)
-    }
-
-    private fun rotateChunk(packageName: String, current: File) {
-        val archive = BepInExPaths.getLogcatCaptureArchiveFile(packageName)
-        archive.delete()
-        if (!current.renameTo(archive)) {
-            current.copyTo(archive, overwrite = true)
-            current.delete()
-        }
+        return false
     }
 
     private fun preservePreviousRun(current: File, previous: File) {

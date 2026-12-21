@@ -50,6 +50,11 @@ object RuntimeCoordinator {
         }
     }
 
+    /** Called on bootstrap-flow. Do not mirror preferences from the separate :game process. */
+    internal fun deployForLaunch(packageName: String, target: String?, fallback: String?, sessionId: String?) {
+        manager.switchRuntimeBlocking(packageName, fallback, target, requireNotNull(sessionId))
+    }
+
     fun requestSwitch(context: Context, packageName: String, target: String?) {
         val current = mutableState(packageName).value
         if (current.phase == RuntimePhase.Ready && current.appliedModpack == target) return
@@ -85,7 +90,7 @@ object RuntimeCoordinator {
         }
     }
 
-    fun saveAsync(context: Context, packageName: String, expectedOwner: String? = null, checkOwner: Boolean = false) {
+    fun saveAsync(context: Context, packageName: String, expectedOwner: String? = null, checkOwner: Boolean = false, sessionId: String? = null) {
         val app = context.applicationContext
         scope.launch {
             operations.withLock {
@@ -95,8 +100,16 @@ object RuntimeCoordinator {
                         if (checkOwner && owner != expectedOwner) return@withContext
                         val state = mutableState(packageName)
                         state.value = state.value.copy(phase = RuntimePhase.Saving)
-                        manager.persistRuntimeState(packageName, owner)
-                        publishOwner(app, packageName)
+                        if (sessionId != null) {
+                            manager.persistRuntimeState(packageName, owner, sessionId)
+                        } else {
+                            // A resume can happen while the game is merely backgrounded.
+                            val root = com.bepinex.android.BepInExPaths.getGameRootDir(packageName)
+                            val idle = try { RuntimeLease.acquire(root) } catch (_: IllegalStateException) { null }
+                            idle?.use { manager.persistRuntimeState(packageName, owner) }
+                        }
+                        if (sessionId == null) publishOwner(app, packageName)
+                        else state.value = RuntimeState(owner, owner, RuntimePhase.Ready)
                     } catch (error: Exception) {
                         BepInExLog.e("Runtime save failed", error)
                         mutableState(packageName).value = mutableState(packageName).value.copy(

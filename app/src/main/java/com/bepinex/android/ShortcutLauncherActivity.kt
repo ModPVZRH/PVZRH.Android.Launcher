@@ -4,7 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import com.bepinex.android.modpack.RuntimeCoordinator
+import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Transparent activity that handles desktop shortcut intents.
- * Selects the modpack, applies it, and launches the game.
+ * Only forwards a validated target. Bootstrap owns the deployment.
  */
 class ShortcutLauncherActivity : Activity() {
     private val launchScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -42,18 +42,17 @@ class ShortcutLauncherActivity : Activity() {
         val modpackName = intent?.getStringExtra(EXTRA_SHORTCUT_MODPACK)
 
         if (packageName.isNullOrEmpty() || modpackName.isNullOrEmpty()) {
+            Toast.makeText(this, R.string.launch_failed, Toast.LENGTH_LONG).show()
             finish()
             return
         }
         launchScope.launch {
             try {
-                GameProcessLauncher.launch(this@ShortcutLauncherActivity, packageName, modpackName) {
-                    check(RuntimeCoordinator.switch(applicationContext, packageName, modpackName)) {
-                        "Failed to switch modpack"
-                    }
-                }
+                GameProcessLauncher.launch(this@ShortcutLauncherActivity, packageName, modpackName, shortcut = true)
             } catch (error: Exception) {
-                BepInExLog.e("Shortcut modpack switch failed", error)
+                BepInExLog.e("Shortcut launch failed", error)
+                Toast.makeText(this@ShortcutLauncherActivity,
+                    "${getString(R.string.launch_failed)} ${error.message.orEmpty()}", Toast.LENGTH_LONG).show()
             } finally {
                 finish()
             }
