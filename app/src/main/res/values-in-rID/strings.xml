@@ -120,7 +120,7 @@
     <string name="modpack_import_search_modpacks">Mencari paket</string>
     <string name="modpack_import_search_mods">Mencari mod</string>
     <string name="modpack_import_selected_count">Dipilih %1$d / %2$d dari</string>
-    <string name="modpack_import_search_empty">No matches</string>
+    <string name="modpack_import_search_empty"></string>
     <string name="modpack_import_result_count">%d shown</string>
     <string name="modpack_import_confirm_count">Import (%d)</string>
     <string name="modpack_import_pack_count">%d modpacks</string>
@@ -208,6 +208,9 @@
     <string name="settings_section_appearance">Penampilan</string>
     <string name="settings_section_ingame">In-Game</string>
     <string name="settings_section_maintenance">Pemeliharaan</string>
+    <string name="settings_reset_toast_hooks">Reset Toast compatibility</string>
+    <string name="settings_reset_toast_hooks_desc">If a startup crash disabled Toast hooks, try them again on the next launch.</string>
+    <string name="settings_reset_toast_hooks_failed">Could not reset Toast compatibility.</string>
     <string name="settings_section_saves">Simpan Data</string>
     <string name="settings_import_saves">Impor Data Simpanan</string>
     <string name="settings_import_saves_desc">Impor data simpanan dari gim aslinya. Pilih Android/data/&lt;package&gt;/files/ saat diminta.</string>
@@ -607,6 +610,8 @@
     <string name="bootstrap_status_installing_hooks">Memasang hook…</string>
     <string name="bootstrap_status_launching">Menjalankan game…</string>
     <string name="bootstrap_status_error">Peluncuran gagal</string>
+    <string name="bootstrap_missing_metadata">Could not find a nonempty global-metadata.dat in the game data or APK. Check the installed game version.</string>
+    <string name="bootstrap_missing_custom_metadata">The custom metadata file is missing or empty. Check GlobalMetadataPath in BepInEx.cfg (%1$s).</string>
     <string name="bootstrap_download_progress">%1$d%% (%2$s / %3$s)</string>
     <string name="runtime_operation_failed">Unable to update modpack state. Please try again.</string>
 </resources>

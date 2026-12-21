@@ -208,6 +208,9 @@
     <string name="settings_section_appearance">تعديل</string>
     <string name="settings_section_ingame">تعديل</string>
     <string name="settings_section_maintenance">تعديل</string>
+    <string name="settings_reset_toast_hooks">Reset Toast compatibility</string>
+    <string name="settings_reset_toast_hooks_desc">If a startup crash disabled Toast hooks, try them again on the next launch.</string>
+    <string name="settings_reset_toast_hooks_failed">Could not reset Toast compatibility.</string>
     <string name="settings_section_saves">تعديل</string>
     <string name="settings_import_saves">تعديل</string>
     <string name="settings_import_saves_desc">تعديل</string>
@@ -607,6 +610,8 @@
     <string name="bootstrap_status_installing_hooks">م</string>
     <string name="bootstrap_status_launching">مم</string>
     <string name="bootstrap_status_error">م</string>
+    <string name="bootstrap_missing_metadata">Could not find a nonempty global-metadata.dat in the game data or APK. Check the installed game version.</string>
+    <string name="bootstrap_missing_custom_metadata">The custom metadata file is missing or empty. Check GlobalMetadataPath in BepInEx.cfg (%1$s).</string>
     <string name="bootstrap_download_progress">م</string>
     <string name="runtime_operation_failed">Unable to update modpack state. Please try again.</string>
 </resources>
