@@ -57,6 +57,7 @@ import com.bepinex.android.modpack.ModpackExportProgress
 import com.bepinex.android.modpack.ModpackManager
 import com.bepinex.android.modpack.RuntimeCoordinator
 import com.bepinex.android.modpack.RuntimePhase
+import com.bepinex.android.modpack.SavedModChanges
 import com.bepinex.android.modpack.ModpackMeta
 import com.bepinex.android.modpack.ModpackDetails
 import com.bepinex.android.settings.AppSettings
@@ -208,7 +209,8 @@ fun BepInExNavHost(
     val composeScope = rememberCoroutineScope()
 
     // State for modpack list
-    var modpacks by remember { mutableStateOf<List<ModpackMeta>>(emptyList()) }
+    val modpackLock = remember { Mutex() }
+    var modpacks by remember(selectedGame?.packageName) { mutableStateOf<List<ModpackMeta>>(emptyList()) }
     val runtimeFlow = remember(selectedGame?.packageName) {
         RuntimeCoordinator.state(selectedGame?.packageName.orEmpty())
     }
@@ -279,10 +281,9 @@ fun BepInExNavHost(
     // Refresh modpack list and validate the persisted active modpack.
     LaunchedEffect(selectedGame?.packageName, modpackRefreshKey) {
         selectedGame?.let { game ->
-            val loadedModpacks = withContext(Dispatchers.IO) {
-                modpackManager.listModpacks(game.packageName)
+            modpackLock.withLock {
+                modpacks = withContext(Dispatchers.IO) { modpackManager.listModpacks(game.packageName) }
             }
-            modpacks = loadedModpacks
             RuntimeCoordinator.refresh(context, game.packageName)
         }
     }
@@ -909,8 +910,6 @@ fun BepInExNavHost(
                     val packageName = backStackEntry.arguments?.getString("packageName") ?: return@composable
                     val modpackName = backStackEntry.arguments?.getString("modpackName") ?: return@composable
 
-                    val detailScope = rememberCoroutineScope()
-                    val detailLock = remember(packageName, modpackName) { Mutex() }
                     var details by remember(packageName, modpackName) {
                         mutableStateOf(ModpackDetails(emptyList(), emptyList()))
                     }
@@ -922,11 +921,12 @@ fun BepInExNavHost(
                         loading = true
                         loadFailed = false
                         try {
-                            // Keep list composition out of the navigation transition's frame budget.
-                            backStackEntry.lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
-                            details = withContext(Dispatchers.IO) {
-                                detailLock.withLock { modpackManager.loadDetails(packageName, modpackName) }
+                            // Overlap disk work with the animation. Do not compose a large list mid-slide.
+                            val loaded = modpackLock.withLock {
+                                withContext(Dispatchers.IO) { modpackManager.loadDetails(packageName, modpackName) }
                             }
+                            backStackEntry.lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
+                            if (navController.currentBackStackEntry === backStackEntry) details = loaded
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
@@ -937,13 +937,40 @@ fun BepInExNavHost(
                         }
                     }
 
+                    // A committed write must reach the main list even if this entry has just been popped.
+                    fun saveChanges(operation: () -> SavedModChanges?) {
+                        if (loading || updating) return
+                        composeScope.launch {
+                            modpackLock.withLock {
+                                try {
+                                    val previous = details
+                                    val (meta, next) = withContext(NonCancellable + Dispatchers.IO) {
+                                        val saved = checkNotNull(operation()) { "Modpack metadata update failed" }
+                                        saved.meta to saved.applyTo(previous)
+                                    }
+                                    modpacks = modpacks.map {
+                                        if (it.name == modpackName && it.packageName == packageName) meta else it
+                                    }
+                                    if (next == null) modpackRefreshKey++ else details = next
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    modpackRefreshKey++
+                                    com.bepinex.android.BepInExLog.e("Cannot save mod settings", error)
+                                    android.widget.Toast.makeText(context, R.string.runtime_operation_failed,
+                                        android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+
                     fun updateDetails(successMessage: (() -> String)? = null, operation: () -> Boolean) {
                         if (updating || loading) return
                         updating = true
-                        detailScope.launch {
+                        composeScope.launch {
                             try {
                                 withContext(NonCancellable + Dispatchers.IO) {
-                                    detailLock.withLock { check(operation()) { "Modpack update failed" } }
+                                    modpackLock.withLock { check(operation()) { "Modpack update failed" } }
                                 }
                                 successMessage?.let {
                                     android.widget.Toast.makeText(context, it(), android.widget.Toast.LENGTH_SHORT).show()
@@ -975,23 +1002,23 @@ fun BepInExNavHost(
                             updateDetails { modpackManager.removeMod(mod.file) }
                         },
                         onRenameMod = { mod, displayName ->
-                            updateDetails {
-                                modpackManager.setDllDisplayName(packageName, modpackName, mod.relativePath, displayName)
+                            saveChanges {
+                                modpackManager.saveDllName(packageName, modpackName, mod.relativePath, displayName)
                             }
                         },
                         onSetModCategory = { mod, category ->
-                            updateDetails {
-                                modpackManager.setDllCategory(packageName, modpackName, mod.relativePath, category)
+                            saveChanges {
+                                modpackManager.saveDllCategory(packageName, modpackName, mod.relativePath, category)
                             }
                         },
                         onToggleMod = { mod, enabled ->
-                            updateDetails {
-                                modpackManager.setDllEnabled(packageName, modpackName, mod.relativePath, enabled)
+                            saveChanges {
+                                modpackManager.saveDllsEnabled(packageName, modpackName, listOf(mod.relativePath), enabled)
                             }
                         },
                         onSetModsEnabled = { targets, enabled ->
-                            updateDetails {
-                                modpackManager.setDllsEnabled(packageName, modpackName, targets.map { it.relativePath }, enabled)
+                            saveChanges {
+                                modpackManager.saveDllsEnabled(packageName, modpackName, targets.map { it.relativePath }, enabled)
                             }
                         },
                         onOpenConfig = { configFile ->

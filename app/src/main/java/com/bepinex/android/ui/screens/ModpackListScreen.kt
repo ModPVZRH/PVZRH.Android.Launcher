@@ -136,13 +136,9 @@ fun ModpackListScreen(
         actionsExpanded = false
     }
 
-    val contentBackdrop = rememberLayerBackdrop()
-    val wallpaperBackdrop = LocalBackdrop.current
-    val refractBackdrop = rememberCombinedBackdrop(
-        wallpaperBackdrop ?: contentBackdrop,
-        contentBackdrop
-    )
     val liquidGlass = LocalLiquidGlass.current
+    val contentBackdrop = if (liquidGlass) rememberLayerBackdrop() else null
+    val refractBackdrop = contentBackdrop?.let { rememberCombinedBackdrop(LocalBackdrop.current ?: it, it) }
 
     Scaffold(
         containerColor = glassContainerColor(MaterialTheme.colorScheme.background),
@@ -189,7 +185,7 @@ fun ModpackListScreen(
                     collapseActions()
                     scanDownloads()
                 },
-                backdrop = if (liquidGlass) refractBackdrop else null,
+                backdrop = refractBackdrop,
                 modifier = Modifier.onGloballyPositioned { coords ->
                     coachTargets?.updateActionsFab(coords)
                 }
@@ -201,7 +197,7 @@ fun ModpackListScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .then(
-                    if (liquidGlass) Modifier.layerBackdrop(contentBackdrop) else Modifier
+                    if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier
                 )
         ) {
             if (isSwitching) {

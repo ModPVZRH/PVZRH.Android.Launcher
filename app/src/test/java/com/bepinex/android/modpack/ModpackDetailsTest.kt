@@ -111,4 +111,45 @@ class ModpackDetailsTest {
         assertTrue(mod.enabled)
         assertEquals(4L, mod.sizeBytes)
     }
+
+    @Test fun savedChangesReuseUnchangedRowsAndDetectReplacementEvenWithSameCount() {
+        write("plugins/Same.dll", "a")
+        val other = write("plugins/b/Same.dll", "b")
+        val before = manager.loadDetails(packageName, pack)
+        val saved = manager.saveDllsEnabled(packageName, pack, listOf("Same.dll"), false)!!
+        val after = saved.applyTo(before)!!
+        assertEquals(1, saved.meta.enabledModCount)
+        assertSame(before.mods.single { it.file == other }, after.mods.single { it.file == other })
+        assertEquals(after, manager.loadDetails(packageName, pack))
+        val renamed = manager.saveDllName(packageName, pack, "b/Same.dll", " Different ")!!
+        val next = renamed.applyTo(after)!!
+        assertTrue(next.mods.single { it.file == other }.enabled)
+        assertEquals("Different", next.mods.single { it.file == other }.displayName)
+        assertEquals(next, manager.loadDetails(packageName, pack))
+        assertTrue(other.delete())
+        write("plugins/C.dll", "c")
+        val external = manager.saveDllCategory(packageName, pack, "Same.dll", "Tools")!!
+        assertNull(external.applyTo(next))
+        assertFalse(manager.setDllEnabled(packageName, pack, "b/Same.dll", false))
+    }
+
+    @Test fun concurrentEditsFromDifferentManagersPreserveBothFields() {
+        write("plugins/A.dll", "x")
+        val start = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+        try {
+            val toggle = pool.submit<Boolean> { start.await(); manager.setDllEnabled(packageName, pack, "A.dll", false) }
+            val category = pool.submit<Boolean> { start.await(); manager.setDllCategory(packageName, pack, "A.dll", "Tools") }
+            val refresh = pool.submit { start.await(); manager.listModpacks(packageName) }
+            start.countDown()
+            assertTrue(toggle.get())
+            assertTrue(category.get())
+            refresh.get()
+            val mod = manager.loadDetails(packageName, pack).mods.single()
+            assertFalse(mod.enabled)
+            assertEquals("Tools", mod.category)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 }

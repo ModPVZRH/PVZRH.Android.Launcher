@@ -64,7 +64,7 @@ data class ModpackMeta(
         get() = mods.filterValues { !it.enabled }.keys
 
     val enabledModCount: Int
-        get() = (modCount - disabledDlls.size).coerceAtLeast(0)
+        get() = (modCount - mods.values.count { !it.enabled }).coerceAtLeast(0)
 }
 
 /** A plugin DLL inside a modpack, with its saved display name and load switch. */
@@ -78,6 +78,23 @@ data class ModpackMod(
 )
 
 data class ModpackDetails(val mods: List<ModpackMod>, val configFiles: List<File>)
+
+/** Paths come from the same directory scan as the saved metadata. */
+internal class SavedModChanges(val meta: ModpackMeta, private val paths: Set<String>) {
+    fun applyTo(details: ModpackDetails): ModpackDetails? {
+        if (details.mods.size != paths.size) return null
+        val rows = details.mods.map { row ->
+            if (row.relativePath !in paths) return null
+            val info = meta.mods[row.relativePath]
+            val name = info?.displayName ?: row.file.name
+            val enabled = info?.enabled ?: true
+            val category = info?.category
+            if (row.displayName == name && row.enabled == enabled && row.category == category) row
+            else row.copy(displayName = name, enabled = enabled, category = category)
+        }
+        return details.copy(mods = rows)
+    }
+}
 
 data class PeekedModpackInfo(
     val name: String,
@@ -113,6 +130,8 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
     companion object {
         const val MODPACK_EXTENSION = "rhp"
         const val MODPACK_MIME_TYPE = "application/octet-stream"
+        // readMeta can migrate and rewrite the file, even for a list refresh in another screen.
+        private val metaLock = Any()
         private const val MAX_PLUGIN_FILES = 10_000
 
         private val SUPPORTED_MODPACK_EXTENSIONS = setOf("rhp", "zip")
@@ -387,10 +406,9 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
         val pluginsDir = getModpackPluginsDir(packageName, modpackName)
         val files = listMods(packageName, modpackName)
         val stored = readMeta(packageName, modpackName, files)?.mods.orEmpty()
-        val byFileName = modInfoByFileName(stored)
         return files.map { file ->
             val relativePath = dllRelativePath(pluginsDir, file)
-            val info = stored[relativePath] ?: stored[file.name] ?: byFileName[file.name]
+            val info = stored[relativePath]
             ModpackMod(
                 file = file,
                 relativePath = relativePath,
@@ -406,75 +424,64 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
         ModpackDetails(listModEntries(packageName, modpackName), listConfigs(packageName, modpackName))
 
     fun setDllDisplayName(
-        packageName: String,
-        modpackName: String,
-        relativePath: String,
-        displayName: String
-    ): Boolean {
-        val name = displayName.trim()
-        if (name.isEmpty()) return false
-        val current = readMeta(packageName, modpackName) ?: return false
-        val fileName = normalizeDllKey(relativePath).substringAfterLast('/')
-        writeMeta(
-            updateModInfo(current, relativePath) { info ->
-                info.copy(displayName = name.takeUnless { it == fileName })
-            }
-        )
-        return true
+        packageName: String, modpackName: String, relativePath: String, displayName: String
+    ): Boolean = saveDllName(packageName, modpackName, relativePath, displayName) != null
+
+    internal fun saveDllName(
+        packageName: String, modpackName: String, relativePath: String, displayName: String
+    ): SavedModChanges? {
+        val name = displayName.trim().ifEmpty { return null }
+        return editMods(packageName, modpackName, listOf(relativePath)) { info, fileName ->
+            info.copy(displayName = name.takeUnless { it == fileName })
+        }
     }
 
     fun setDllCategory(
-        packageName: String,
-        modpackName: String,
-        relativePath: String,
-        category: String?
-    ): Boolean {
-        val current = readMeta(packageName, modpackName) ?: return false
-        val name = category?.trim().orEmpty()
-        writeMeta(
-            updateModInfo(current, relativePath) { info ->
-                info.copy(category = name.takeIf { it.isNotEmpty() })
-            }
-        )
-        return true
+        packageName: String, modpackName: String, relativePath: String, category: String?
+    ): Boolean = saveDllCategory(packageName, modpackName, relativePath, category) != null
+
+    internal fun saveDllCategory(
+        packageName: String, modpackName: String, relativePath: String, category: String?
+    ): SavedModChanges? = editMods(packageName, modpackName, listOf(relativePath)) { info, _ ->
+        info.copy(category = category?.trim()?.takeIf { it.isNotEmpty() })
     }
 
     fun setDllEnabled(
-        packageName: String,
-        modpackName: String,
-        relativePath: String,
-        enabled: Boolean
+        packageName: String, modpackName: String, relativePath: String, enabled: Boolean
     ): Boolean = setDllsEnabled(packageName, modpackName, listOf(relativePath), enabled)
 
-    /** Enable or disable several mods and write modpack.json once. */
     fun setDllsEnabled(
+        packageName: String, modpackName: String, relativePaths: Collection<String>, enabled: Boolean
+    ): Boolean = saveDllsEnabled(packageName, modpackName, relativePaths, enabled) != null
+
+    internal fun saveDllsEnabled(
+        packageName: String, modpackName: String, relativePaths: Collection<String>, enabled: Boolean
+    ): SavedModChanges? = editMods(packageName, modpackName, relativePaths) { info, _ ->
+        info.copy(enabled = enabled)
+    }
+
+    private fun editMods(
         packageName: String,
         modpackName: String,
         relativePaths: Collection<String>,
-        enabled: Boolean
-    ): Boolean {
-        if (relativePaths.isEmpty()) return false
-        val current = readMeta(packageName, modpackName) ?: return false
+        transform: (StoredModInfo, String) -> StoredModInfo
+    ): SavedModChanges? = synchronized(metaLock) {
+        if (relativePaths.isEmpty()) return null
+        val pluginsDir = getModpackPluginsDir(packageName, modpackName)
+        val files = listMods(packageName, modpackName)
+        val paths = files.mapTo(hashSetOf()) { dllRelativePath(pluginsDir, it) }
+        val keys = relativePaths.map(::normalizeDllKey)
+        if (!paths.containsAll(keys)) return null
+        val current = readMeta(packageName, modpackName, files) ?: return null
         val mods = current.mods.toMutableMap()
-        relativePaths.forEach { raw ->
-            val key = normalizeDllKey(raw)
-            if (key.isEmpty()) return@forEach
-            val fileName = key.substringAfterLast('/')
-            val updated = (lookupModInfo(mods, key, fileName) ?: StoredModInfo())
-                .copy(enabled = enabled)
-            mods.remove(fileName)
-            if (updated.isDefault(fileName)) {
-                mods.remove(key)
-            } else {
-                mods[key] = updated
-            }
+        for (key in keys) {
+            val name = key.substringAfterLast('/')
+            val updated = transform(mods[key] ?: StoredModInfo(), name)
+            if (updated.isDefault(name)) mods.remove(key) else mods[key] = updated
         }
-        writeMeta(
-            current.copy(
-                mods = mods
-            )
-        )
-        return true
+        val updated = current.copy(mods = mods)
+        writeMeta(updated)
+        SavedModChanges(updated, paths)
     }
 
     fun listConfigs(packageName: String, modpackName: String): List<File> {
@@ -1522,10 +1529,11 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
     private fun readMeta(
         packageName: String,
         name: String,
-        files: List<File> = listMods(packageName, name)
-    ): ModpackMeta? {
+        files: List<File>? = null
+    ): ModpackMeta? = synchronized(metaLock) {
+        val filesOnDisk = files ?: listMods(packageName, name)
         val file = getMetaFile(packageName, name)
-        val actualModCount = files.size
+        val actualModCount = filesOnDisk.size
         if (!file.exists()) {
             return ModpackMeta(
                 name = name,
@@ -1536,7 +1544,7 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
         return try {
             val json = JSONObject(file.readText())
             val parsedMods = parseMods(json)
-            val mods = syncedMods(packageName, name, parsedMods, files)
+            val mods = syncedMods(packageName, name, parsedMods, filesOnDisk)
             val meta = ModpackMeta(
                 name = name,
                 packageName = packageName,
@@ -1590,27 +1598,6 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
             if (modsJson.length() > 0) put(MODS_KEY, modsJson)
         }
         getMetaFile(meta.packageName, meta.name).writeText(json.toString(2))
-    }
-
-    private fun updateModInfo(
-        current: ModpackMeta,
-        relativePath: String,
-        transform: (StoredModInfo) -> StoredModInfo
-    ): ModpackMeta {
-        val key = normalizeDllKey(relativePath)
-        if (key.isEmpty()) return current
-        val fileName = key.substringAfterLast('/')
-        val mods = current.mods.toMutableMap()
-        val updated = transform(lookupModInfo(mods, key, fileName) ?: StoredModInfo())
-        mods.remove(fileName)
-        if (updated.isDefault(fileName)) {
-            mods.remove(key)
-        } else {
-            mods[key] = updated
-        }
-        return current.copy(
-            mods = mods
-        )
     }
 
     private fun parseMods(json: JSONObject): Map<String, StoredModInfo> {
@@ -1719,9 +1706,11 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
         if (knownFiles.isEmpty()) return emptyMap()
 
         val result = linkedMapOf<String, StoredModInfo>()
-        val byFileName = modInfoByFileName(existing)
+        // Only migrate metadata for paths that disappeared. A live sibling with the
+        // same file name must never inherit another DLL's switch or category.
+        val byFileName = modInfoByFileName(existing.filterKeys { it !in knownFiles })
         knownFiles.forEach { (relativePath, fileName) ->
-            val info = existing[relativePath] ?: existing[fileName] ?: byFileName[fileName] ?: return@forEach
+            val info = existing[relativePath] ?: byFileName[fileName] ?: return@forEach
             val normalized = StoredModInfo(
                 displayName = info.displayName?.trim()?.takeIf { it.isNotEmpty() && it != fileName },
                 enabled = info.enabled,
@@ -1737,16 +1726,6 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
             mods.forEach { (path, info) -> putIfAbsent(path.substringAfterLast('/'), info) }
         }
 
-    private fun lookupModInfo(
-        mods: Map<String, StoredModInfo>,
-        relativePath: String,
-        fileName: String
-    ): StoredModInfo? {
-        mods[relativePath]?.let { return it }
-        mods[fileName]?.let { return it }
-        return mods.entries.firstOrNull { it.key.substringAfterLast('/') == fileName }?.value
-    }
-
     private fun dllRelativePath(pluginsDir: File, file: File): String =
         normalizeDllKey(file.relativeTo(pluginsDir).invariantSeparatorsPath)
 
@@ -1758,7 +1737,7 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
         modpackName: String,
         createShortcut: Boolean,
         gameVersion: String? = null
-    ): ModpackMeta? {
+    ): ModpackMeta? = synchronized(metaLock) {
         val current = readMeta(packageName, modpackName) ?: return null
         val updated = current.copy(
             createShortcut = createShortcut,

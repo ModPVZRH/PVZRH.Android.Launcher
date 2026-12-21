@@ -111,7 +111,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -192,16 +191,17 @@ fun ModpackDetailScreen(
         ModCategoryFilter.All -> filter
     }
     val categoryMods = remember(sortedMods, activeCategoryFilter) {
-        sortedMods.filter { it.matchesCategory(activeCategoryFilter) }
+        if (activeCategoryFilter == ModCategoryFilter.All) sortedMods
+        else sortedMods.filter { it.matchesCategory(activeCategoryFilter) }
     }
     val filteredMods = remember(categoryMods, searchQuery) {
-        categoryMods.filter { it.matchesSearch(searchQuery) }
+        if (searchQuery.isBlank()) categoryMods else categoryMods.filter { it.matchesSearch(searchQuery) }
     }
     val filteredConfigs = remember(configFiles, searchQuery, activeCategoryFilter) {
         if (activeCategoryFilter != ModCategoryFilter.All) {
             emptyList()
         } else {
-            configFiles.filter { it.matchesSearch(searchQuery) }
+            if (searchQuery.isBlank()) configFiles else configFiles.filter { it.matchesSearch(searchQuery) }
         }
     }
     val listState = rememberLazyListState()
@@ -278,13 +278,9 @@ fun ModpackDetailScreen(
         }
     }
 
-    val contentBackdrop = rememberLayerBackdrop()
-    val wallpaperBackdrop = LocalBackdrop.current
-    val refractBackdrop = rememberCombinedBackdrop(
-        wallpaperBackdrop ?: contentBackdrop,
-        contentBackdrop
-    )
     val liquidGlass = LocalLiquidGlass.current
+    val contentBackdrop = if (liquidGlass) rememberLayerBackdrop() else null
+    val refractBackdrop = contentBackdrop?.let { rememberCombinedBackdrop(LocalBackdrop.current ?: it, it) }
 
     Scaffold(
         containerColor = glassContainerColor(MaterialTheme.colorScheme.background),
@@ -357,7 +353,7 @@ fun ModpackDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(start = 16.dp, end = 20.dp)
-                .then(if (liquidGlass) Modifier.layerBackdrop(contentBackdrop) else Modifier),
+                .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp)
         ) {
@@ -646,7 +642,7 @@ fun ModpackDetailScreen(
             GlassScrollToTopButton(
                 visible = showScrollToTop,
                 onClick = { scanScope.launch { listState.animateScrollToItem(0) } },
-                backdrop = if (liquidGlass) refractBackdrop else null,
+                backdrop = refractBackdrop,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 20.dp, bottom = 16.dp)
@@ -784,27 +780,16 @@ private fun ListScrollbar(
     itemLabels: List<String>,
     modifier: Modifier = Modifier
 ) {
-    val scope = rememberCoroutineScope()
     val scrollbarLabel = stringResource(R.string.modpack_scrollbar)
     val density = LocalDensity.current
-    val layoutInfo = listState.layoutInfo
-    val total = layoutInfo.totalItemsCount
-    val visible = layoutInfo.visibleItemsInfo
-    if (total <= 1 || visible.isEmpty()) return
-    if (!listState.canScrollForward && !listState.canScrollBackward) return
+    val total by remember(listState) { derivedStateOf { listState.layoutInfo.totalItemsCount } }
+    if (total <= 1 || (!listState.canScrollForward && !listState.canScrollBackward)) return
 
-    val scrollFraction = listState.scrollFraction()
-    var dragging by remember { mutableStateOf(false) }
+    var dragging by remember(total) { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var lastTargetIndex by remember { mutableIntStateOf(-1) }
-    val fraction = if (dragging) dragFraction else scrollFraction
-    val maxIndex = (total - 1).coerceAtLeast(1)
-    val targetIndex = if (dragging) {
-        (dragFraction * maxIndex).roundToInt().coerceIn(0, total - 1)
-    } else {
-        listState.firstVisibleItemIndex.coerceIn(0, total - 1)
-    }
-    val hint = hintLabel(itemLabels, targetIndex)
+    val maxIndex = total - 1
+    val hint = if (dragging) hintLabel(itemLabels, lastTargetIndex) else ""
 
     var trackHeightPx by remember { mutableFloatStateOf(0f) }
     val thumbHeight = 48.dp
@@ -812,7 +797,6 @@ private fun ListScrollbar(
     val travelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
     val hintSize = 72.dp
     val hintSizePx = with(density) { hintSize.toPx() }
-    val scrollJob = remember { ScrollJobHolder() }
 
     fun jumpTo(rawFraction: Float) {
         val clamped = rawFraction.coerceIn(0f, 1f)
@@ -820,10 +804,7 @@ private fun ListScrollbar(
         val index = (clamped * maxIndex).roundToInt().coerceIn(0, total - 1)
         if (index == lastTargetIndex) return
         lastTargetIndex = index
-        scrollJob.job?.cancel()
-        scrollJob.job = scope.launch {
-            listState.scrollToItem(index)
-        }
+        listState.requestScrollToItem(index)
     }
 
     Box(
@@ -867,20 +848,25 @@ private fun ListScrollbar(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(end = 4.dp)
-                .offset { IntOffset(0, (travelPx * fraction).roundToInt()) }
+                .offset {
+                    val fraction = if (dragging) dragFraction else listState.scrollFraction()
+                    IntOffset(0, (travelPx * fraction).roundToInt())
+                }
                 .width(8.dp)
                 .height(thumbHeight)
                 .clip(RoundedCornerShape(4.dp))
                 .background(MaterialTheme.colorScheme.primary)
         )
         if (dragging && hint.isNotEmpty()) {
-            val hintOffsetY = (travelPx * fraction - (hintSizePx - thumbHeightPx) / 2f)
-                .coerceIn(0f, (trackHeightPx - hintSizePx).coerceAtLeast(0f))
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(end = 22.dp)
-                    .offset { IntOffset(0, hintOffsetY.roundToInt()) }
+                    .offset {
+                        val y = (travelPx * dragFraction - (hintSizePx - thumbHeightPx) / 2f)
+                            .coerceIn(0f, (trackHeightPx - hintSizePx).coerceAtLeast(0f))
+                        IntOffset(0, y.roundToInt())
+                    }
                     .size(hintSize),
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
@@ -911,10 +897,6 @@ private fun hintLabel(itemLabels: List<String>, index: Int): String {
         letterOf(labelAt(i)).takeIf { it.isNotEmpty() }?.let { return it }
     }
     return ""
-}
-
-private class ScrollJobHolder {
-    var job: Job? = null
 }
 
 private fun LazyListState.scrollFraction(): Float {
