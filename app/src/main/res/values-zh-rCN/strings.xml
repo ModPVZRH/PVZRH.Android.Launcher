@@ -27,6 +27,8 @@
     <!-- Actions -->
     <string name="import_mod">导入模组</string>
     <string name="launch">启动</string>
+    <string name="other_games">其他已安装版本</string>
+    <string name="more_actions_for">%1$s 的更多操作</string>
     <string name="game_manage_saves">管理存档</string>
     <string name="game_manage_saves_desc">管理该游戏的备份与还原</string>
     <string name="refresh">刷新</string>
@@ -299,11 +301,11 @@
     <string name="settings_theme">主题</string>
     <string name="settings_language">语言</string>
     <string name="settings_dynamic_color">莫奈取色</string>
-    <string name="settings_dynamic_color_desc">基于系统主题色的配色（该功能仅对 Android 12 以上的设备有效）。</string>
+    <string name="settings_dynamic_color_desc">跟随系统主题配色。</string>
     <string name="settings_liquid_glass">液态玻璃</string>
-    <string name="settings_liquid_glass_desc">整个启动器界面使用液态玻璃主题。折射效果需要 Android 13 及以上。</string>
+    <string name="settings_liquid_glass_desc">导航栏和控件使用玻璃效果。</string>
     <string name="settings_animation_disabled">关闭动画</string>
-    <string name="settings_animation_disabled_desc">关闭动画可以提升一部分性能。</string>
+    <string name="settings_animation_disabled_desc">切换标签和详情时跳过动画。</string>
     <string name="animation_restart_title">重启请求</string>
     <string name="animation_restart_message">重启后才可禁用动画，是否重启？</string>
     <string name="animation_restart_now">重启</string>
@@ -348,7 +350,7 @@
     <string name="coach_export_logs_title">导出日志</string>
     <string name="coach_export_logs_body">融合版崩溃时，点这里导出日志并分享，方便排查问题。</string>
     <string name="coach_modpack_actions_title">创建或导入</string>
-    <string name="coach_modpack_actions_body">点右下角 + 可以创建整合包、手动导入 .rhp/.zip，或扫描下载目录。</string>
+    <string name="coach_modpack_actions_body">点 + 可以创建整合包、手动导入 .rhp/.zip，或扫描下载目录。</string>
     <string name="coach_modpack_vanilla_title">纯净模式</string>
     <string name="coach_modpack_vanilla_body">选中后启动游戏将不加载模组。启动时用的是当前激活的那一个。</string>
     <string name="coach_modpack_card_title">打开整合包</string>
@@ -600,15 +602,23 @@
     <string name="market_direct_cancelled">已取消下载</string>
     <!-- Bootstrap Loading -->
     <string name="bootstrap_title">正在启动游戏</string>
-    <string name="bootstrap_status_preparing">正在准备目标包…</string>
-    <string name="bootstrap_status_copy_assets">正在复制 Unity 数据…</string>
-    <string name="bootstrap_status_detecting_version">正在检测 Unity 版本…</string>
-    <string name="bootstrap_status_downloading_libunity">正在准备未裁切的 libunity……</string>
-    <string name="bootstrap_status_preparing_unity_libraries">正在准备 Unity 基础库…</string>
-    <string name="bootstrap_status_extracting_runtime">正在解压运行时文件…</string>
-    <string name="bootstrap_status_registering_libraries">正在注册原生库…</string>
-    <string name="bootstrap_status_installing_hooks">正在安装 Hook…</string>
-    <string name="bootstrap_status_launching">正在启动游戏…</string>
+    <string name="bootstrap_modpack">整合包 · %1$s</string>
+    <string name="bootstrap_status_preparing">正在检查游戏文件…</string>
+    <string name="bootstrap_status_copy_assets">正在复制游戏文件…</string>
+    <string name="bootstrap_files">%1$d / %2$d 个文件</string>
+    <string name="bootstrap_status_detecting_version">正在检查 Unity 版本…</string>
+    <string name="bootstrap_status_downloading_libunity">正在准备游戏引擎…</string>
+    <string name="bootstrap_status_deploying">正在应用启动配置…</string>
+    <string name="bootstrap_status_preparing_unity_libraries">正在准备 Unity 组件…</string>
+    <string name="bootstrap_status_extracting_runtime">正在准备运行环境…</string>
+    <string name="bootstrap_status_registering_libraries">正在加载游戏组件…</string>
+    <string name="bootstrap_status_installing_hooks">正在连接游戏引擎…</string>
+    <string name="bootstrap_status_launching">正在进入游戏…</string>
+    <string name="bootstrap_connecting">正在连接服务器…</string>
+    <string name="bootstrap_downloading">正在下载 %1$s</string>
+    <string name="bootstrap_extracting">正在解压 %1$s</string>
+    <string name="bootstrap_bytes">%1$s / %2$s</string>
+    <string name="bootstrap_downloaded">已下载 %1$s</string>
     <string name="bootstrap_status_error">启动失败</string>
     <string name="bootstrap_missing_metadata">游戏数据和安装包中均未找到有效的 global-metadata.dat，请检查游戏版本和安装包是否完整。</string>
     <string name="bootstrap_missing_custom_metadata">自定义元数据文件缺失或为空，请检查 BepInEx.cfg 中的 GlobalMetadataPath（%1$s）。</string>
