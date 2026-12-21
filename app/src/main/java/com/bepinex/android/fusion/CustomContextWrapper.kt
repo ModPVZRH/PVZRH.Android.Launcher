@@ -56,6 +56,8 @@ class CustomContextWrapper(
     }
 
     override fun getApplicationContext(): Context = filesContext.applicationContext
+    override fun getOpPackageName(): String =
+        if (ToastHooks.useHostOpPackage) filesContext.packageName else super.getOpPackageName()
     override fun getObbDir(): File? = filesContext.obbDir
     override fun getObbDirs(): Array<File> = filesContext.obbDirs
 }

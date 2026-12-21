@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.bepinex.android.R
+import com.bepinex.android.fusion.ToastHookGuard
 import com.bepinex.android.settings.AppSettings
 import com.bepinex.android.ui.theme.GlassAlertDialog
 import com.bepinex.android.ui.theme.LiquidGlassBarShape
@@ -70,7 +72,9 @@ import com.bepinex.android.ui.theme.LocalLiquidGlass
 import com.bepinex.android.ui.theme.glassContainerColor
 import com.bepinex.android.ui.theme.glassSurface
 import com.bepinex.android.ui.theme.glassTopBarColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class MaintenanceAction {
     CLEAR_BEPINEX,
@@ -285,6 +289,26 @@ fun SettingsScreen(
             }
 
             item { SettingsSectionHeader(stringResource(R.string.settings_section_maintenance)) }
+            if (Build.VERSION.SDK_INT > Build.VERSION_CODES.S) {
+                item {
+                    SettingListItem(
+                        title = stringResource(R.string.settings_reset_toast_hooks),
+                        summary = stringResource(R.string.settings_reset_toast_hooks_desc),
+                        icon = { Icon(Icons.Outlined.Restore, contentDescription = null) },
+                        onClick = {
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching { ToastHookGuard.reset(context.noBackupFilesDir) }
+                                }
+                                snackbarHostState.showSnackbar(
+                                    if (result.isSuccess) completedMessage
+                                    else context.getString(R.string.settings_reset_toast_hooks_failed)
+                                )
+                            }
+                        }
+                    )
+                }
+            }
             item {
                 MaintenanceItem(
                     title = stringResource(R.string.settings_clear_bepinex),

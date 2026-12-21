@@ -437,7 +437,20 @@ class BootstrapActivity : Activity() {
         }
 
         // The target's config is authoritative, including custom local ZIPs and explicit opt-out.
-        val source = UnityLibraryConfig(File(bepInExDir, "config/BepInEx.cfg")).source
+        val config = UnityLibraryConfig(File(bepInExDir, "config/BepInEx.cfg"))
+        val metadata = measure("metadata") {
+            UnityMetadata.ensure(copiedData, bepInExDir, config) { gameContext.assets.open(it) }
+        }
+        GameDiagnosticSession.metric("metadata.result", metadata.name)
+        when (metadata) {
+            UnityMetadata.Result.MISSING -> error(getString(R.string.bootstrap_missing_metadata))
+            UnityMetadata.Result.CUSTOM_MISSING ->
+                error(getString(R.string.bootstrap_missing_custom_metadata, config.metadataPath))
+            UnityMetadata.Result.RESTORED -> BepInExLog.i("Restored missing IL2CPP metadata from the game APK")
+            UnityMetadata.Result.FALLBACK -> BepInExLog.i("Using alternate Unity metadata layout for ${config.metadataPath}")
+            else -> Unit
+        }
+        val source = config.source
         updateProgress(getString(R.string.bootstrap_status_preparing_unity_libraries), "", 57)
         val ready = measure("unityLibraries") {
             UnityLibsDownloader.ensureLibraries(File(bepInExDir, "unity-libs"), unityVersion, source) { detail ->
@@ -580,15 +593,10 @@ class BootstrapActivity : Activity() {
         }
 
         BepInExLog.i("Applying global-metadata.dat override")
-        val targetMetadata = File(copiedData, "Managed/Metadata/$GLOBAL_METADATA_FILE")
+        val targetMetadata = File(copiedData, UnityMetadata.MANAGED)
         try {
-            targetMetadata.parentFile?.mkdirs()
-            val temp = File.createTempFile(".metadata-", ".tmp", targetMetadata.parentFile)
-            try {
-                overrideMetadata.copyTo(temp, overwrite = true)
-                check(temp.renameTo(targetMetadata)) { "Cannot replace global metadata" }
-            } finally {
-                temp.delete()
+            check(overrideMetadata.inputStream().use { UnityMetadata.restore(it, targetMetadata) }) {
+                "Ignoring empty global-metadata.dat override"
             }
             stampFile.writeText("ok|$gameStamp|$fileStamp")
         } catch (e: Exception) {
