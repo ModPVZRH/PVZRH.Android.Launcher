@@ -19,6 +19,26 @@ internal class UnityLibraryConfig(private val file: File) {
     val source = entry?.groupValues?.get(1)?.trim() ?: DEFAULT_SOURCE
     val originalLine = entry?.value.orEmpty()
 
+    // As in ConfigFile.Reload, section and key names are case-sensitive and the last value wins.
+    private val interop by lazy {
+        var inSection = false
+        buildMap {
+            for (raw in text.removePrefix("\uFEFF").lineSequence()) {
+                val line = raw.trim()
+                if (line.startsWith('[') && line.endsWith(']')) {
+                    inSection = line == "[IL2CPP]"
+                } else if (inSection && '=' in line) {
+                    val key = line.substringBefore('=').trim()
+                    if (key == "GlobalMetadataPath" || key == "UpdateInteropAssemblies") {
+                        put(key, line.substringAfter('=').trim())
+                    }
+                }
+            }
+        }
+    }
+    val metadataPath get() = interop["GlobalMetadataPath"] ?: "{GameDataPath}/${UnityMetadata.MANAGED}"
+    val updateInterop get() = !interop["UpdateInteropAssemblies"].equals("false", ignoreCase = true)
+
     fun disable() {
         if (source.isEmpty()) return
         val disabled = "UnityBaseLibrariesSource ="

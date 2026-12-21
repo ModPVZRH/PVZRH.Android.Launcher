@@ -610,6 +610,8 @@
     <string name="bootstrap_status_installing_hooks">正在安装 Hook…</string>
     <string name="bootstrap_status_launching">正在启动游戏…</string>
     <string name="bootstrap_status_error">启动失败</string>
+    <string name="bootstrap_missing_metadata">游戏数据和安装包中均未找到有效的 global-metadata.dat，请检查游戏版本和安装包是否完整。</string>
+    <string name="bootstrap_missing_custom_metadata">自定义元数据文件缺失或为空，请检查 BepInEx.cfg 中的 GlobalMetadataPath（%1$s）。</string>
     <string name="bootstrap_download_progress">%1$d%% (%2$s / %3$s)</string>
     <string name="runtime_operation_failed">整合包状态更新失败，请重试。</string>
 </resources>
