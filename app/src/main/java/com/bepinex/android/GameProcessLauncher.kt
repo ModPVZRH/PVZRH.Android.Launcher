@@ -4,24 +4,29 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.os.SystemClock
 import com.bepinex.android.modpack.ModpackManager
 import com.bepinex.android.settings.AppSettings
-import java.util.UUID
-import android.content.Intent
-import android.os.Process
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Unity, CoreCLR and native detours have process lifetime. Never reuse :game. */
 object GameProcessLauncher {
     private val launching = AtomicBoolean(false)
     val isRestarting: Boolean get() = launching.get()
+
+    internal fun hasStorageAccess(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
+        else context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED
 
     suspend fun launch(
         activity: Activity,
@@ -37,13 +42,7 @@ object GameProcessLauncher {
             val stopNanos = withContext(Dispatchers.IO) {
                 val context = activity.applicationContext
                 require(packageName in GameDetector.SUPPORTED_PACKAGES) { "Unsupported game" }
-                val storageGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    Environment.isExternalStorageManager()
-                } else {
-                    context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-                        PackageManager.PERMISSION_GRANTED
-                }
-                check(storageGranted) { context.getString(R.string.framework_setup_failed_permission) }
+                check(hasStorageAccess(context)) { context.getString(R.string.framework_setup_failed_permission) }
                 val info = context.packageManager.getActivityInfo(
                     ComponentName(packageName, GameDetector.PVZ_LAUNCHER_ACTIVITY), 0)
                 check(info.enabled && info.applicationInfo.enabled) { "Game is disabled" }

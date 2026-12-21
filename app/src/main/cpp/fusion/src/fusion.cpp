@@ -137,6 +137,7 @@ static bool stage_fusion_config(const FusionConfig &config)
     std::string patchedIl2CppPath = config.appDataDir + "/libil2cpp.so";
     LOGI("Preparing il2cpp: %s -> %s (1MB pool)", gameIl2cppPath.c_str(), patchedIl2CppPath.c_str());
 
+    startup_timing_path = config.appDataDir + "/launcher-timing.txt";
     StartupTiming prepare("il2cpp");
     begin_library_cache(config.gameStamp);
     void *poolHandle = allocate_setup_injected_noload(

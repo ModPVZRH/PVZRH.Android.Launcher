@@ -37,7 +37,8 @@ class LaunchValidationTest {
         assertThrows(IllegalArgumentException::class.java) { manager.validateTarget("bad", null) }
         val json = File(root, "modpacks/A/modpack.json")
         json.parentFile!!.mkdirs()
-        listOf("{", """{"mods":[]}""", """{"packageName":"wrong"}""").forEach {
+        listOf("{", """{"mods":[]}""", """{"packageName":"wrong"}""",
+            """{"mods":{"a.dll":{"enabled":[]}}}""").forEach {
             json.writeText(it)
             assertThrows(IllegalArgumentException::class.java) { manager.validateTarget(pkg, "A") }
         }

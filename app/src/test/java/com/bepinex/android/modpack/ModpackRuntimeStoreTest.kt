@@ -226,4 +226,28 @@ class ModpackRuntimeStoreTest {
             assertFalse(live.exists())
         }
     }
+
+    @Test fun incompleteSessionSaveDoesNotSuppressRetryOrOverwriteReplacementOwner() {
+        val root = temporary.newFolder()
+        pack(root, "A")
+        val ui = write(root, "launcher/ui.dll")
+        ModpackRuntimeStore(root).locked {
+            apply("A", null, emptySet(), ui, "launch-1")
+            write(root, "BepInEx/config/A.cfg", "A at exit")
+            write(root, "BepInEx/LogOutput.log", "first log")
+            assertThrows(AssertionError::class.java) {
+                DirectoryTransaction(File(root, "modpacks/A")) { throw AssertionError("killed") }
+                    .replace(setOf("config", "logs")) { write(it, "config/A.cfg", "partial") }
+            }
+            save("A", "launch-1")
+            assertEquals("A at exit", File(root, "modpacks/A/config/A.cfg").readText())
+            assertEquals("first log", File(root, "modpacks/A/logs/LogOutput.log").readText())
+            apply("A", null, emptySet(), ui, "launch-2")
+            write(root, "BepInEx/LogOutput.log", "second log")
+            save("A", "launch-1")
+            assertEquals("first log", File(root, "modpacks/A/logs/LogOutput.log").readText())
+            save("A", "launch-2")
+            assertEquals("second log", File(root, "modpacks/A/logs/LogOutput.log").readText())
+        }
+    }
 }

@@ -117,12 +117,14 @@ class BootstrapActivity : Activity() {
             return
         }
         BepInExLog.i("=== Bootstrap: $targetPackage ===")
-        GameDiagnosticSession.start(this, targetPackage, intent)
-        GameLogcatCapture.start(targetPackage)
-
         Thread({
-            try { runBootstrapFlow(targetPackage) }
-            catch (e: Exception) { failAndFinish("Bootstrap failed: ${e.message}", e) }
+            try {
+                GameDiagnosticSession.start(this, targetPackage, intent)
+                GameLogcatCapture.start(targetPackage)
+                runBootstrapFlow(targetPackage)
+            } catch (e: Exception) {
+                failAndFinish("Bootstrap failed: ${e.message}", e)
+            }
         }, "bootstrap-flow").start()
     }
 
@@ -164,7 +166,7 @@ class BootstrapActivity : Activity() {
         updateProgress(getString(R.string.bootstrap_status_installing_hooks), "", 85)
         installLauncherOnCreateHook(gameContext.classLoader, launcherClassName)
 
-        // 7. Start the registered stub via InstrumentationHooks
+        // Start the registered stub via InstrumentationHooks
         updateProgress(getString(R.string.bootstrap_status_launching), "", 95)
         try {
             ensureLaunchDisplay()
@@ -229,37 +231,38 @@ class BootstrapActivity : Activity() {
             }, "HookWatchdog").also { it.isDaemon = true; it.start() }
 
             try {
-                val t0 = System.currentTimeMillis()
+                val t0 = android.os.SystemClock.elapsedRealtime()
                 BepInExLog.i("  [1/5] ClassLoaderHooks...")
                 ClassLoaderHooks.installHooks(gameContext.classLoader)
-                BepInExLog.i("  [1/5] done (${System.currentTimeMillis() - t0}ms)")
+                BepInExLog.i("  [1/5] done (${android.os.SystemClock.elapsedRealtime() - t0}ms)")
 
                 BepInExLog.i("  [2/5] PackageManagerHooks...")
                 PackageManagerHooks.installHooks(packageManager)
-                BepInExLog.i("  [2/5] done (${System.currentTimeMillis() - t0}ms)")
+                BepInExLog.i("  [2/5] done (${android.os.SystemClock.elapsedRealtime() - t0}ms)")
 
                 BepInExLog.i("  [3/5] InstrumentationHooks...")
                 InstrumentationHooks.install()
-                BepInExLog.i("  [3/5] done (${System.currentTimeMillis() - t0}ms)")
+                BepInExLog.i("  [3/5] done (${android.os.SystemClock.elapsedRealtime() - t0}ms)")
 
                 BepInExLog.i("  [4/5] UnityPlayerHooks...")
-                val app = applicationContext
-                val owner = intent.getStringExtra(EXTRA_ACTIVE_MODPACK)
-                val sessionId = intent.getStringExtra("launch.id")
-                UnityPlayerHooks.installHooks(gameContext, app, intent) {
-                    RuntimeCoordinator.saveAsync(app, targetPackage, owner, checkOwner = true, sessionId = sessionId)
-                    lease?.close()
-                    lease = null
+                val save = RuntimeCoordinator.exitSaver(targetPackage, intent.getStringExtra(EXTRA_ACTIVE_MODPACK),
+                    requireNotNull(intent.getStringExtra("launch.id")))
+                UnityPlayerHooks.installHooks(gameContext, applicationContext, intent) { terminating ->
+                    save(terminating)
+                    if (!terminating) {
+                        lease?.close()
+                        lease = null
+                    }
                 }
-                BepInExLog.i("  [4/5] done (${System.currentTimeMillis() - t0}ms)")
+                BepInExLog.i("  [4/5] done (${android.os.SystemClock.elapsedRealtime() - t0}ms)")
 
                 // Android 14 rejects Toasts attributed to the game package (this
                 // process does not own it) — redirect them to our own context.
                 BepInExLog.i("  [5/5] ToastHooks...")
                 ToastHooks.installHooks(this)
-                BepInExLog.i("  [5/5] done (${System.currentTimeMillis() - t0}ms)")
+                BepInExLog.i("  [5/5] done (${android.os.SystemClock.elapsedRealtime() - t0}ms)")
 
-                BepInExLog.i("Base hooks installed (${System.currentTimeMillis() - t0}ms total)")
+                BepInExLog.i("Base hooks installed (${android.os.SystemClock.elapsedRealtime() - t0}ms total)")
             } catch (e: Exception) {
                 baseHooksInstalled.set(false)
                 throw IllegalStateException("Failed to install base hooks", e)
@@ -677,7 +680,7 @@ class BootstrapActivity : Activity() {
     // Asset copying
 
     private fun countAssets(am: android.content.res.AssetManager, assetPath: String): Int {
-        val entries = try { am.list(assetPath) } catch (e: Exception) { null } ?: return 0
+        val entries = checkNotNull(am.list(assetPath)) { "Cannot list $assetPath" }
         var count = 0
         for (entry in entries) {
             val childPath = "$assetPath/$entry"
@@ -729,10 +732,8 @@ class BootstrapActivity : Activity() {
     }
 
     private fun failAndFinish(message: String, error: Throwable? = null) {
-        if (!fusionInitialized.get()) {
-            lease?.close()
-            lease = null
-        }
+        lease?.close()
+        lease = null
         GameDiagnosticSession.metric("bootstrapFailed", true)
         GameDiagnosticSession.checkpoint()
         if (error != null) BepInExLog.e(message, error) else BepInExLog.e(message)

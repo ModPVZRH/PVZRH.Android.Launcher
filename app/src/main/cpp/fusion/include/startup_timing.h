@@ -2,13 +2,27 @@
 #include <android/log.h>
 #include <android/trace.h>
 #include <time.h>
+#include <cstdio>
+#include <string>
+
+// One native startup per game process. Never depend on logcat retaining every tag.
+inline std::string startup_timing_path;
+
+inline void record_startup_timing(const char *line) {
+    if (!startup_timing_path.empty()) {
+        if (auto *file = fopen(startup_timing_path.c_str(), "a")) {
+            fprintf(file, "%s\n", line);
+            fclose(file);
+        }
+    }
+    __android_log_write(ANDROID_LOG_INFO, "LauncherTiming", line);
+}
 
 // CLOCK_BOOTTIME has the same time base as Android elapsedRealtimeNanos.
 class StartupTiming {
     const char *stage;
     long long start;
-    long long duration = -1;
-    bool success = false;
+    bool finished = false;
     static long long now() {
         timespec ts{};
         clock_gettime(CLOCK_BOOTTIME, &ts);
@@ -19,16 +33,13 @@ public:
         ATrace_beginSection(stage);
     }
     void finish(bool ok = true) {
-        if (duration >= 0) return;
-        duration = now() - start;
-        success = ok;
+        if (finished) return;
+        finished = true;
+        const auto duration = now() - start;
         ATrace_endSection();
+        char line[128];
+        snprintf(line, sizeof(line), "%s %lld %lld %s", stage, start, duration, ok ? "ok" : "failed");
+        record_startup_timing(line);
     }
-    // Keep the original end time but emit after the enclosing startup routine.
-    // Unity can temporarily suppress logcat while CoreCLR is initializing.
-    ~StartupTiming() {
-        finish(false);
-        __android_log_print(ANDROID_LOG_INFO, "LauncherTiming", "%s %lld %lld %s",
-                            stage, start, duration, success ? "ok" : "failed");
-    }
+    ~StartupTiming() { finish(false); }
 };

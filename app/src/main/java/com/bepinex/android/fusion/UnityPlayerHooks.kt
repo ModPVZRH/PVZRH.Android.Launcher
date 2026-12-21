@@ -51,7 +51,7 @@ object UnityPlayerHooks {
      *
      * @param gameContext The game's package context (from createPackageContext)
      */
-    fun installHooks(gameContext: Context, fusionApplication: Context, launch: Intent, onGameDestroyed: () -> Unit) {
+    fun installHooks(gameContext: Context, fusionApplication: Context, launch: Intent, onExit: (Boolean) -> Unit) {
         val classLoader = gameContext.classLoader
             ?: throw IllegalStateException("Game ClassLoader is null")
 
@@ -85,8 +85,8 @@ object UnityPlayerHooks {
 
         BepInExLog.i("Found ${constructors.size} UnityPlayer constructor(s) to hook")
 
-        installKillHook(unityPlayerClass, gameContext.packageName)
-        installActivityContextHook(classLoader, gameContext, fusionApplication, onGameDestroyed)
+        installKillHook(unityPlayerClass, gameContext.packageName, onExit)
+        installActivityContextHook(classLoader, gameContext, fusionApplication, onExit)
 
         // Find activity field on UnityPlayer (usually m_Activity)
         val activityFields = unityPlayerClass.declaredFields.filter { field ->
@@ -170,7 +170,7 @@ object UnityPlayerHooks {
      * game ClassLoader. This must not use Class.forName(), which would resolve
      * against the launcher's ClassLoader in release builds.
      */
-    private fun installKillHook(unityPlayerClass: Class<*>, packageName: String) {
+    private fun installKillHook(unityPlayerClass: Class<*>, packageName: String, onExit: (Boolean) -> Unit) {
         if (!killHookInstalled.compareAndSet(false, true)) {
             BepInExLog.i("UnityPlayer.kill() hook already installed")
             return
@@ -205,6 +205,8 @@ object UnityPlayerHooks {
                             "UnityPlayer.kill() allowed after ${elapsed}ms -- " +
                                 "letting process exit"
                         )
+                        // Unity can kill the process before Activity.onDestroy returns.
+                        onExit(true)
                         GameDiagnosticSession.recordUnityExit(packageName)
                     }
                 }
@@ -227,7 +229,7 @@ object UnityPlayerHooks {
         gameClassLoader: ClassLoader,
         gameContext: Context,
         fusionApplication: Context,
-        onGameDestroyed: () -> Unit
+        onExit: (Boolean) -> Unit
     ) {
         val method = Activity::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
             .apply { isAccessible = true }
@@ -258,7 +260,7 @@ object UnityPlayerHooks {
                     if (activity.javaClass.classLoader === gameClassLoader) {
                         if (!activity.isChangingConfigurations &&
                             activity.javaClass.name == com.bepinex.android.GameDetector.PVZ_LAUNCHER_ACTIVITY) {
-                            onGameDestroyed()
+                            onExit(false)
                         }
                         com.bepinex.android.bridge.BridgeServer.stop()
                     }

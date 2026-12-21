@@ -299,11 +299,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun checkStoragePermission(requestIfMissing: Boolean) {
-        storagePermissionGranted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            true
-        }
+        storagePermissionGranted = GameProcessLauncher.hasStorageAccess(this)
 
         if (!storagePermissionGranted) {
             BepInExLog.w("MANAGE_EXTERNAL_STORAGE not granted  -- showing permission dialog")
@@ -315,8 +311,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val legacyStoragePermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { checkStoragePermission(requestIfMissing = false) }
+
     private fun requestStoragePermission() {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            legacyStoragePermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
         val manufacturer = Build.MANUFACTURER.lowercase()
         val isHuawei = manufacturer.contains("huawei") || manufacturer.contains("honor")
         if (isHuawei) {
@@ -387,11 +390,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val permissionNow = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            true
-        }
+        val permissionNow = GameProcessLauncher.hasStorageAccess(this)
         val permissionChanged = permissionNow != storagePermissionGranted
         storagePermissionGranted = permissionNow
         val appListNow = !needsAppListPermission()
@@ -613,7 +612,8 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (e: Exception) {
                 BepInExLog.e("Launch failed", e)
-                Toast.makeText(this@MainActivity, getString(R.string.launch_failed), Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity,
+                    "${getString(R.string.launch_failed)} ${e.message.orEmpty()}", Toast.LENGTH_LONG).show()
             }
         }
     }

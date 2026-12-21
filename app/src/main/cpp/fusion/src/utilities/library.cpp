@@ -1,5 +1,6 @@
 /* ELF padding and code cave injection utilities. */
 
+#include "startup_timing.h"
 #include <dlfcn.h>
 #include <fstream>
 #include <elf.h>
@@ -180,7 +181,7 @@ static PaddedOpenResult padded_write_elf_impl(const char *library_name,
             pending_marker = marker;
             pending_key = key + current;
         }
-        __android_log_print(ANDROID_LOG_INFO, "LauncherTiming", "libraryCache %s", hit ? "hit" : "miss");
+        record_startup_timing(hit ? "libraryCache hit" : "libraryCache miss");
         return {nullptr, nullptr, (size_t)pool_offset, new_pool_size};
     }
 

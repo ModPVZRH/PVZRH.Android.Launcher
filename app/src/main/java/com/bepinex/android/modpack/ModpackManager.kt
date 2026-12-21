@@ -849,9 +849,16 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
         } catch (error: Exception) {
             throw IllegalArgumentException("Invalid modpack metadata: $name", error)
         }
-        require((!json.has("mods") || json.optJSONObject("mods") != null) &&
+        val mods = json.optJSONObject(MODS_KEY)
+        require((!json.has(MODS_KEY) || mods != null) &&
             (!json.has(DISABLED_DLLS_KEY) || json.optJSONArray(DISABLED_DLLS_KEY) != null) &&
             json.optString("packageName", packageName) == packageName) { "Invalid modpack metadata: $name" }
+        mods?.keys()?.forEach { key ->
+            val entry = mods.optJSONObject(key)
+            require(entry != null && (!entry.has("enabled") || entry.opt("enabled") is Boolean)) {
+                "Invalid mod metadata: $key"
+            }
+        }
         if (!resolveDisabled) return emptySet()
         return syncedMods(packageName, name, parseMods(json)).filterValues { !it.enabled }.keys
     }

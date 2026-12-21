@@ -27,14 +27,15 @@ internal class PluginDeployment(
             require(path.isNotBlank() && '\\' !in path &&
                 path.split('/').none { it == ".." || it == "." || it.isEmpty() }) { "Invalid disabled path" }
         }
+        val includeUi = ui.isFile
         if (source != null && source.exists()) {
             visit(source) { path, file ->
-                if (path !in disabled && !(ui.isFile && path.equals(ui.name, ignoreCase = true))) {
+                if (path !in disabled && !(includeUi && path.equals(ui.name, ignoreCase = true))) {
                     entries[path] = file
                 }
             }
         }
-        if (ui.isFile) entries[ui.name] = ui
+        if (includeUi) entries[ui.name] = ui
     }
 
     private fun visit(root: File, add: (String, File) -> Unit) {

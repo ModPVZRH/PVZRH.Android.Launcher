@@ -165,10 +165,10 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
         (0 until state.getProperty("extra.count", "0").toInt()).map { state.getProperty("extra.$it") }
             .onEach { require(!protected(it.substringBefore('/'))) }.toSet()
 
-    private fun protected(name: String): Boolean = name.startsWith(".") || name in setOf(
+    private fun protected(name: String): Boolean = name.startsWith(".") || name.lowercase() in setOf(
         "modpack.json", "plugins", "config", "logs", "core", "interop", "unity-libs",
         "launcher-session.txt", "crash-report.txt",
-        "LogOutput.log", "launcher-bridge.json", "logcat-capture.txt", "logcat-capture.1.txt",
+        "logoutput.log", "launcher-bridge.json", "logcat-capture.txt", "logcat-capture.1.txt",
         "logcat-capture-previous.txt", "java-crash.txt", "java-crash-previous.txt"
     )
 

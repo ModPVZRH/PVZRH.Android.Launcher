@@ -4,12 +4,13 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.FileObserver
 import android.os.SystemClock
 import android.os.Trace
-import java.util.concurrent.atomic.AtomicLong
 import android.os.Process
 import java.io.File
 import java.util.Properties
+import java.util.concurrent.atomic.AtomicLong
 
 object GameDiagnosticSession {
     private const val UNITY_EXIT_AT = "unityExitAt"
@@ -19,7 +20,8 @@ object GameDiagnosticSession {
     private var session: Properties? = null
     private var launchStart = 0L
     private val forcedSyncs = AtomicLong()
-    private val nativeStage = Regex("""LauncherTiming\s*:\s*(il2cpp|coreclr|managedEntry) (\d+) (\d+) (ok|failed)""")
+    private var nativeObserver: FileObserver? = null
+    private val nativeStage = Regex("""(il2cpp|coreclr|managedEntry) (\d+) (\d+) (ok|failed)""")
     private var firstPlugin: Long? = null
     private var interopStart: Long? = null
     @Volatile private var observing = true
@@ -62,7 +64,34 @@ object GameDiagnosticSession {
             file.parentFile?.mkdirs()
             session = data
             write(file, data)
+            observeNative(BepInExPaths.getAppDataDir(context.filesDir, packageName))
         }.onFailure { BepInExLog.w("Could not record game session: ${it.message}") }
+    }
+
+    @Suppress("DEPRECATION") // FileObserver(File, mask) requires API 29.
+    private fun observeNative(dir: File) {
+        dir.mkdirs()
+        val timing = File(dir, "launcher-timing.txt")
+        timing.writeText("")
+        nativeObserver = object : FileObserver(timing.absolutePath, CLOSE_WRITE) {
+            override fun onEvent(event: Int, path: String?) {
+                runCatching {
+                    // A few lines per session. Reread the complete file in case events coalesced.
+                    timing.forEachLine { line ->
+                        if (line == "libraryCache hit" || line == "libraryCache miss") {
+                            metric("il2cpp.cache", line.substringAfter(' '))
+                        }
+                        val (stage, start, duration, status) = nativeStage.matchEntire(line)?.destructured
+                            ?: return@forEachLine
+                        metric("$stage.offsetNs", (start.toLongOrNull() ?: return@forEachLine) - launchStart)
+                        metric("$stage.durationNs", duration)
+                        metric("$stage.status", status)
+                    }
+                    checkpoint()
+                    if (session?.getProperty("managedEntry.status") != null) stopWatching()
+                }.onFailure { android.util.Log.w("LauncherSession", "Could not read native timings", it) }
+            }
+        }.apply { startWatching() }
     }
 
     fun <T> measure(stage: String, action: () -> T): T {
@@ -111,15 +140,6 @@ object GameDiagnosticSession {
     fun observeLog(line: String) {
         if (!observing) return
         when {
-            "LauncherTiming" in line && "libraryCache " in line ->
-                metric("il2cpp.cache", line.substringAfter("libraryCache ").trim())
-            "LauncherTiming" in line -> {
-                val (stage, start, duration, status) = nativeStage.find(line)?.destructured ?: return
-                metric("$stage.offsetNs", (start.toLongOrNull() ?: return) - launchStart)
-                metric("$stage.durationNs", duration)
-                metric("$stage.status", status)
-                checkpoint()
-            }
             "Generating interop assemblies" in line -> interopStart = SystemClock.elapsedRealtimeNanos()
             "Failed to generate Il2Cpp interop assemblies" in line -> {
                 metric("interopFailed", true)

@@ -2,6 +2,7 @@ package com.bepinex.android.modpack
 
 import android.content.Context
 import com.bepinex.android.BepInExLog
+import com.bepinex.android.BepInExPaths
 import com.bepinex.android.GameDiagnosticSession
 import com.bepinex.android.settings.AppSettings
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +16,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 enum class RuntimePhase { Loading, Ready, Switching, Saving, Failed }
 
@@ -96,30 +99,55 @@ object RuntimeCoordinator {
         }
     }
 
-    fun saveAsync(context: Context, packageName: String, expectedOwner: String? = null, checkOwner: Boolean = false, sessionId: String? = null) {
+    /** Share one task between Activity teardown and Unity's explicit process exit. */
+    internal fun exitSaver(packageName: String, owner: String?, sessionId: String): (Boolean) -> Unit {
+        val save = lazy {
+            val done = CountDownLatch(1)
+            scope.launch(Dispatchers.IO) {
+                try {
+                    manager.persistRuntimeState(packageName, owner, sessionId)
+                } catch (error: Exception) {
+                    BepInExLog.e("Exit save failed", error)
+                } finally {
+                    done.countDown()
+                }
+            }
+            done
+        }
+        return { terminating ->
+            val done = save.value
+            if (terminating) {
+                // Never block Unity indefinitely. A killed write is recovered by the next locked save.
+                val finished = try {
+                    done.await(1200, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    false
+                }
+                GameDiagnosticSession.metric("exitSaveFinished", finished)
+            }
+        }
+    }
+
+    fun saveAsync(context: Context, packageName: String) {
         val app = context.applicationContext
         scope.launch {
             operations.withLock {
                 withContext(NonCancellable + Dispatchers.IO) {
+                    val state = mutableState(packageName)
                     try {
-                        val owner = manager.activeRuntimeModpack(packageName, AppSettings.getActiveModpack(app, packageName))
-                        if (checkOwner && owner != expectedOwner) return@withContext
-                        val state = mutableState(packageName)
                         state.value = state.value.copy(phase = RuntimePhase.Saving)
-                        if (sessionId != null) {
-                            manager.persistRuntimeState(packageName, owner, sessionId)
-                        } else {
-                            // A resume can happen while the game is merely backgrounded.
-                            val root = com.bepinex.android.BepInExPaths.getGameRootDir(packageName)
-                            val idle = try { RuntimeLease.acquire(root) } catch (_: IllegalStateException) { null }
-                            idle?.use { manager.persistRuntimeState(packageName, owner) }
+                        // A resume can happen while the game is merely backgrounded.
+                        val root = BepInExPaths.getGameRootDir(packageName)
+                        val idle = try { RuntimeLease.acquire(root) } catch (_: IllegalStateException) { null }
+                        idle?.use {
+                            val owner = manager.activeRuntimeModpack(packageName, AppSettings.getActiveModpack(app, packageName))
+                            manager.persistRuntimeState(packageName, owner)
                         }
-                        if (sessionId == null) publishOwner(app, packageName)
-                        else state.value = RuntimeState(owner, owner, RuntimePhase.Ready)
+                        publishOwner(app, packageName)
                     } catch (error: Exception) {
                         BepInExLog.e("Runtime save failed", error)
-                        mutableState(packageName).value = mutableState(packageName).value.copy(
-                            phase = RuntimePhase.Failed, error = error.message)
+                        state.value = state.value.copy(phase = RuntimePhase.Failed, error = error.message)
                     }
                 }
             }
