@@ -17,10 +17,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.offset
@@ -38,11 +41,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
@@ -50,13 +53,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -101,6 +99,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -214,8 +213,13 @@ internal fun ModpackDetailScreen(
             if (searchQuery.isBlank()) configFiles else configFiles.filter { it.matchesSearch(searchQuery) }
         }
     }
-    // Let the search field and filter controls finish their first layout before
-    // constructing the visible cards. Subsequent edits must never hide the list.
+    // Prepare the search field separately from the category strip and rows.
+    // Keep it mounted during the first data refresh so a typed query survives.
+    var searchReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        searchReady = true
+    }
     var rowsReady by remember { mutableStateOf(false) }
     if (!rowsReady && mods.isNotEmpty()) {
         LaunchedEffect(Unit) {
@@ -297,6 +301,7 @@ internal fun ModpackDetailScreen(
         }
     }
 
+    val largeText = LocalDensity.current.fontScale > 1.3f
     val liquidGlass = LocalLiquidGlass.current
     val contentBackdrop = if (liquidGlass) rememberLayerBackdrop() else null
     val refractBackdrop = contentBackdrop?.let { rememberCombinedBackdrop(LocalBackdrop.current ?: it, it) }
@@ -308,7 +313,8 @@ internal fun ModpackDetailScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = modpackName,
+                        text = if (largeText) stringResource(R.string.nav_modpacks) else modpackName,
+                        style = if (largeText) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -316,7 +322,7 @@ internal fun ModpackDetailScreen(
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(
-                            imageVector = Icons.Filled.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.back)
                         )
                     }
@@ -357,7 +363,7 @@ internal fun ModpackDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
         ) {
         Box(
             modifier = Modifier
@@ -370,15 +376,23 @@ internal fun ModpackDetailScreen(
                 .fillMaxSize()
                 .padding(start = 16.dp, end = 20.dp)
                 .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)
         ) {
             item {
+                if (largeText) {
+                    Text(
+                        text = modpackName,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(bottom = 12.dp).semantics { heading() }
+                    )
+                }
                 BrowseModFilesCard(onClick = onBrowseModFiles)
             }
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (largeText) InstalledModsHeading()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -387,21 +401,11 @@ internal fun ModpackDetailScreen(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = stringResource(R.string.installed_mods),
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .semantics { heading() },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (!largeText) InstalledModsHeading(Modifier.weight(1f, fill = false))
                             if (mods.isNotEmpty()) {
                                 Text(
                                     text = "${categoryMods.count { it.enabled }} / ${categoryMods.size}",
-                                    modifier = Modifier
-                                        .padding(start = 8.dp)
-                                        .width(64.dp),
+                                    modifier = Modifier.padding(start = if (largeText) 0.dp else 8.dp),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -424,7 +428,7 @@ internal fun ModpackDetailScreen(
                                             )
                                         }
                                     },
-                                    modifier = Modifier.height(40.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                 ) {
                                     Text(
@@ -441,12 +445,12 @@ internal fun ModpackDetailScreen(
                             Box {
                                 IconButton(onClick = { sortMenuOpen = true }) {
                                     Icon(
-                                        imageVector = Icons.Filled.Sort,
+                                        imageVector = Icons.AutoMirrored.Filled.Sort,
                                         contentDescription = stringResource(R.string.modpack_mod_sort)
                                     )
                                 }
-                                DropdownMenu(
-                                    expanded = sortMenuOpen,
+                                if (sortMenuOpen) DropdownMenu(
+                                    expanded = true,
                                     onDismissRequest = { sortMenuOpen = false }
                                 ) {
                                     ModSortMode.entries.forEach { mode ->
@@ -472,19 +476,19 @@ internal fun ModpackDetailScreen(
                             }
                         }
                     }
-                    if (mods.isNotEmpty()) {
+                    if (searchReady && (mods.isNotEmpty() || isLoading || searchQuery.isNotEmpty())) {
                         ModSearchBar(
                             query = searchQuery,
                             onQueryChange = { searchQuery = it }
                         )
-                        if (categoryNames.isNotEmpty()) {
-                            ModCategoryFilterRow(
-                                selected = activeCategoryFilter,
-                                categoryNames = categoryNames,
-                                showUncategorized = hasUncategorized,
-                                onSelect = { categoryFilter = it }
-                            )
-                        }
+                    }
+                    if (categoryNames.isNotEmpty()) {
+                        ModCategoryFilterRow(
+                            selected = activeCategoryFilter,
+                            categoryNames = categoryNames,
+                            showUncategorized = hasUncategorized,
+                            onSelect = { categoryFilter = it }
+                        )
                     }
                 }
             }
@@ -504,11 +508,10 @@ internal fun ModpackDetailScreen(
                 item {
                     Card(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .glassSurface(RoundedCornerShape(16.dp)),
+                            .fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = glassContainerColor(MaterialTheme.colorScheme.surfaceVariant)
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                         )
                     ) {
                         Column(
@@ -545,11 +548,10 @@ internal fun ModpackDetailScreen(
                 item {
                     Card(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .glassSurface(RoundedCornerShape(16.dp)),
+                            .fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = glassContainerColor(MaterialTheme.colorScheme.surfaceVariant)
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                         )
                     ) {
                         Text(
@@ -596,11 +598,10 @@ internal fun ModpackDetailScreen(
                 ) { cfg ->
                     Card(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .glassSurface(RoundedCornerShape(16.dp)),
+                            .fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = glassContainerColor(MaterialTheme.colorScheme.surfaceVariant)
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                         ),
                         onClick = { onOpenConfig(cfg) }
                     ) {
@@ -625,7 +626,7 @@ internal fun ModpackDetailScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Icon(
-                                imageVector = Icons.Filled.ChevronRight,
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -634,7 +635,9 @@ internal fun ModpackDetailScreen(
                 }
             }
         }
-            if (scanningDownloads || isLoading) {
+            // The initial list already has a loading label. Avoid running a second
+            // indeterminate animation through the entire navigation transition.
+            if (scanningDownloads || (isLoading && mods.isNotEmpty())) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter))
             }
             ListScrollbar(
@@ -1106,31 +1109,62 @@ private fun ModCategoryFilterRow(
     showUncategorized: Boolean,
     onSelect: (ModCategoryFilter) -> Unit
 ) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(
+        modifier = Modifier.selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         item(key = "all") {
-            FilterChip(
-                selected = selected is ModCategoryFilter.All,
-                onClick = { onSelect(ModCategoryFilter.All) },
-                label = { Text(stringResource(R.string.modpack_mod_category_all)) }
-            )
+            CategoryOption(
+                stringResource(R.string.modpack_mod_category_all),
+                selected is ModCategoryFilter.All
+            ) { onSelect(ModCategoryFilter.All) }
         }
         if (showUncategorized) {
             item(key = "uncategorized") {
-                FilterChip(
-                    selected = selected is ModCategoryFilter.Uncategorized,
-                    onClick = { onSelect(ModCategoryFilter.Uncategorized) },
-                    label = { Text(stringResource(R.string.modpack_mod_category_uncategorized)) }
-                )
+                CategoryOption(
+                    stringResource(R.string.modpack_mod_category_uncategorized),
+                    selected is ModCategoryFilter.Uncategorized
+                ) { onSelect(ModCategoryFilter.Uncategorized) }
             }
         }
-        items(categoryNames, key = { it }) { category ->
-            FilterChip(
-                selected = selected is ModCategoryFilter.Named && selected.name == category,
-                onClick = { onSelect(ModCategoryFilter.Named(category)) },
-                label = { Text(category) }
-            )
+        items(categoryNames, key = { "category-$it" }) { category ->
+            CategoryOption(category, selected is ModCategoryFilter.Named && selected.name == category) {
+                onSelect(ModCategoryFilter.Named(category))
+            }
         }
     }
+}
+
+@Composable
+private fun CategoryOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .clip(MaterialTheme.shapes.medium)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 48.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+            modifier = Modifier
+                .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerLow, MaterialTheme.shapes.medium)
+                .padding(horizontal = 16.dp, vertical = 7.dp)
+        )
+    }
+}
+
+@Composable
+private fun InstalledModsHeading(modifier: Modifier = Modifier) {
+    Text(
+        text = stringResource(R.string.installed_mods),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = modifier.semantics { heading() },
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 @Composable
@@ -1142,6 +1176,7 @@ private fun ModItemCard(
     onSetCategory: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val largeText = LocalDensity.current.fontScale > 1.3f
     val showsMappedName = mod.displayName != mod.file.name
     val enableLabel = stringResource(R.string.modpack_mod_enable)
     val subtitle = buildString {
@@ -1154,134 +1189,58 @@ private fun ModItemCard(
             append(mod.relativePath)
             append(" · ")
         }
-        append(formatFileSize(mod.sizeBytes))
+        append(formatFileSize(mod.sizeBytes).replace(' ', '\u00A0'))
     }
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(RoundedCornerShape(16.dp)),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = glassContainerColor(MaterialTheme.colorScheme.surfaceVariant)
-        )
+    Column(
+        Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.shapes.large)
+            .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    modifier = Modifier.size(44.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (mod.enabled) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    }
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Extension,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                            tint = if (mod.enabled) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = mod.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = if (mod.enabled) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                if (enabled) {
-                    com.bepinex.android.ui.liquid.LiquidToggle(
-                        checked = mod.enabled,
-                        onCheckedChange = onToggle,
-                        modifier = Modifier.semantics {
-                            contentDescription = enableLabel + ": " + mod.displayName
-                        }
-                    )
-                } else {
-                    Switch(checked = mod.enabled, onCheckedChange = null, enabled = false)
-                }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = mod.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (mod.enabled) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!largeText) ModSubtitle(subtitle)
             }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = mod.enabled,
+                enabled = enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.semantics {
+                    contentDescription = "$enableLabel · ${mod.displayName}"
+                }
             )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = onSetCategory, enabled = enabled) {
-                    Icon(
-                        imageVector = Icons.Outlined.Category,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.modpack_mod_category))
-                }
-                TextButton(onClick = onRename, enabled = enabled) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.modpack_rename))
-                }
-                TextButton(
-                    onClick = onDelete,
-                    enabled = enabled,
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.delete))
-                }
-            }
+            ModActionsMenu(
+                name = mod.displayName,
+                editLabel = stringResource(R.string.modpack_rename),
+                enabled = enabled,
+                onSetCategory = onSetCategory,
+                onEdit = onRename,
+                onDelete = onDelete
+            )
         }
+        if (largeText) ModSubtitle(subtitle, Modifier.padding(end = 12.dp), maxLines = 3)
     }
+}
+
+@Composable
+private fun ModSubtitle(subtitle: String, modifier: Modifier = Modifier, maxLines: Int = 2) {
+    Text(
+        text = subtitle,
+        modifier = modifier.padding(top = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 @Composable
@@ -1294,13 +1253,11 @@ private fun ModSearchBar(
     val keyboardController = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
 
-    val searchShape = RoundedCornerShape(24.dp)
+    val searchShape = MaterialTheme.shapes.large
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .glassSurface(searchShape),
+        modifier = modifier.fillMaxWidth(),
         shape = searchShape,
-        color = glassContainerColor(MaterialTheme.colorScheme.surfaceVariant),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
             width = 1.dp,
             color = if (focused) {
@@ -1315,7 +1272,7 @@ private fun ModSearchBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .heightIn(min = 48.dp)
                 .padding(start = 14.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1331,7 +1288,8 @@ private fun ModSearchBar(
                 onValueChange = onQueryChange,
                 modifier = Modifier
                     .weight(1f)
-                    .onFocusChanged { focused = it.isFocused },
+                    .onFocusChanged { focused = it.isFocused }
+                    .semantics { contentDescription = placeholder },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface
@@ -1347,7 +1305,7 @@ private fun ModSearchBar(
                             Text(
                                 text = placeholder,
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         innerTextField()
@@ -1357,7 +1315,7 @@ private fun ModSearchBar(
             if (query.isNotEmpty()) {
                 IconButton(
                     onClick = { onQueryChange("") },
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
@@ -1374,12 +1332,10 @@ private fun ModSearchBar(
 @Composable
 private fun BrowseModFilesCard(onClick: () -> Unit) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(RoundedCornerShape(16.dp)),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = glassContainerColor(MaterialTheme.colorScheme.primaryContainer)
+            containerColor = MaterialTheme.colorScheme.primaryContainer
         ),
         onClick = onClick
     ) {
@@ -1410,7 +1366,7 @@ private fun BrowseModFilesCard(onClick: () -> Unit) {
                 )
             }
             Icon(
-                imageVector = Icons.Filled.ChevronRight,
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onPrimaryContainer
             )
@@ -1442,8 +1398,9 @@ private fun AddModActionsButton(
                 modifier = Modifier.rotate(rotation)
             )
         }
+        if (!expanded) return@Box
         DropdownMenu(
-            expanded = expanded,
+            expanded = true,
             onDismissRequest = { onExpandedChange(false) },
             offset = DpOffset(0.dp, 0.dp),
             shape = RoundedCornerShape(16.dp),
@@ -1488,7 +1445,7 @@ private fun AddModActionsButton(
                 },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Filled.DriveFileMove,
+                        imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -1740,7 +1697,7 @@ private fun ImportFromModpackPickerDialog(
                                     }
                                 }
                                 Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

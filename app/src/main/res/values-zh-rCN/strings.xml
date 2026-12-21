@@ -27,6 +27,8 @@
     <!-- Actions -->
     <string name="import_mod">导入模组</string>
     <string name="launch">启动</string>
+    <string name="other_games">其他已安装版本</string>
+    <string name="more_actions_for">%1$s 的更多操作</string>
     <string name="game_manage_saves">管理存档</string>
     <string name="game_manage_saves_desc">管理该游戏的备份与还原</string>
     <string name="refresh">刷新</string>
@@ -299,11 +301,11 @@
     <string name="settings_theme">主题</string>
     <string name="settings_language">语言</string>
     <string name="settings_dynamic_color">莫奈取色</string>
-    <string name="settings_dynamic_color_desc">基于系统主题色的配色（该功能仅对 Android 12 以上的设备有效）。</string>
+    <string name="settings_dynamic_color_desc">跟随系统主题配色。</string>
     <string name="settings_liquid_glass">液态玻璃</string>
-    <string name="settings_liquid_glass_desc">整个启动器界面使用液态玻璃主题。折射效果需要 Android 13 及以上。</string>
+    <string name="settings_liquid_glass_desc">导航栏和控件使用玻璃效果。</string>
     <string name="settings_animation_disabled">关闭动画</string>
-    <string name="settings_animation_disabled_desc">关闭动画可以提升一部分性能。</string>
+    <string name="settings_animation_disabled_desc">切换标签和详情时跳过动画。</string>
     <string name="animation_restart_title">重启请求</string>
     <string name="animation_restart_message">重启后才可禁用动画，是否重启？</string>
     <string name="animation_restart_now">重启</string>
@@ -348,7 +350,7 @@
     <string name="coach_export_logs_title">导出日志</string>
     <string name="coach_export_logs_body">融合版崩溃时，点这里导出日志并分享，方便排查问题。</string>
     <string name="coach_modpack_actions_title">创建或导入</string>
-    <string name="coach_modpack_actions_body">点右下角 + 可以创建整合包、手动导入 .rhp/.zip，或扫描下载目录。</string>
+    <string name="coach_modpack_actions_body">点 + 可以创建整合包、手动导入 .rhp/.zip，或扫描下载目录。</string>
     <string name="coach_modpack_vanilla_title">纯净模式</string>
     <string name="coach_modpack_vanilla_body">选中后启动游戏将不加载模组。启动时用的是当前激活的那一个。</string>
     <string name="coach_modpack_card_title">打开整合包</string>

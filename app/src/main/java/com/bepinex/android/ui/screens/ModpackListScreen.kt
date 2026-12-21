@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -28,7 +30,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -142,11 +148,35 @@ fun ModpackListScreen(
         actionsExpanded = false
     }
 
-    // A short, wide viewport puts the floating button directly over the row selector.
-    val wide = LocalConfiguration.current.screenWidthDp >= 600
-    val liquidGlass = LocalLiquidGlass.current
+    // Keep the add menu clear of row controls when space is tight.
+    val inlineActions = LocalConfiguration.current.screenWidthDp >= 600 || LocalDensity.current.fontScale > 1.3f
+    val liquidGlass = LocalLiquidGlass.current && !inlineActions
     val contentBackdrop = if (liquidGlass) rememberLayerBackdrop() else null
     val refractBackdrop = contentBackdrop?.let { rememberCombinedBackdrop(LocalBackdrop.current ?: it, it) }
+
+    val actions: @Composable () -> Unit = {
+        ModpackActionsMenu(
+            inToolbar = inlineActions,
+            expanded = actionsExpanded,
+            onExpandedChange = { actionsExpanded = it },
+            onCreate = {
+                collapseActions()
+                showFabCreateDialog = true
+            },
+            onImport = {
+                collapseActions()
+                onImportModpack()
+            },
+            onAutoImport = {
+                collapseActions()
+                scanDownloads()
+            },
+            backdrop = refractBackdrop,
+            modifier = if (coachTargets != null) {
+                Modifier.onGloballyPositioned(coachTargets::updateActionsFab)
+            } else Modifier
+        )
+    }
 
     Scaffold(
         containerColor = glassContainerColor(MaterialTheme.colorScheme.background),
@@ -156,6 +186,8 @@ fun ModpackListScreen(
                 title = {
                     Text(
                         text = stringResource(R.string.modpack_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -167,6 +199,7 @@ fun ModpackListScreen(
                             contentDescription = stringResource(R.string.refresh)
                         )
                     }
+                    if (inlineActions) actions()
                 },
                 windowInsets = WindowInsets.safeDrawing.only(
                     WindowInsetsSides.Horizontal + WindowInsetsSides.Top
@@ -178,26 +211,7 @@ fun ModpackListScreen(
             )
         },
         floatingActionButton = {
-            ModpackActionsFab(
-                expanded = actionsExpanded,
-                onExpandedChange = { actionsExpanded = it },
-                onCreate = {
-                    collapseActions()
-                    showFabCreateDialog = true
-                },
-                onImport = {
-                    collapseActions()
-                    onImportModpack()
-                },
-                onAutoImport = {
-                    collapseActions()
-                    scanDownloads()
-                },
-                backdrop = refractBackdrop,
-                modifier = if (coachTargets != null) {
-                    Modifier.onGloballyPositioned(coachTargets::updateActionsFab)
-                } else Modifier
-            )
+            if (!inlineActions) actions()
         }
     ) { padding ->
         Column(
@@ -221,17 +235,17 @@ fun ModpackListScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 16.dp, end = if (wide) 88.dp else 16.dp),
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = if (wide) 24.dp else 96.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = if (inlineActions) 24.dp else 96.dp)
         ) {
             if (targetGameLabel.isNotBlank()) {
                 item(key = "game_label") {
                     Text(
                         text = stringResource(R.string.modpack_target_game, targetGameLabel),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -367,19 +381,13 @@ private fun VanillaCard(
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .glassSurface(RoundedCornerShape(16.dp)),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth().semantics { selected = isActive },
+        shape = MaterialTheme.shapes.large,
+        border = if (isActive) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
         onClick = onSelect,
         colors = CardDefaults.cardColors(
-            containerColor = glassContainerColor(
-                if (isActive) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                }
-            )
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface
         )
     ) {
         Row(
@@ -389,9 +397,9 @@ private fun VanillaCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(48.dp),
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f)
+                color = MaterialTheme.colorScheme.surfaceVariant
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(
@@ -408,7 +416,7 @@ private fun VanillaCard(
                     text = stringResource(R.string.modpack_vanilla),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (isActive) FontWeight.SemiBold else null,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(4.dp))
@@ -423,7 +431,7 @@ private fun VanillaCard(
                 }
             }
             Spacer(Modifier.width(8.dp))
-            RadioButton(selected = isActive, onClick = onSelect)
+            RadioButton(selected = isActive, onClick = null, modifier = Modifier.size(48.dp))
         }
     }
 }
@@ -454,139 +462,105 @@ private fun ModpackCard(
     }
 
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .glassSurface(RoundedCornerShape(16.dp)),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        border = if (isActive) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
         onClick = onOpen,
         colors = CardDefaults.cardColors(
-            containerColor = glassContainerColor(
-                if (isActive) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                }
-            )
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface
         )
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClickLabel = stringResource(R.string.modpack_icon_hint)) { onIconClick() },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
             ) {
-                Surface(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onIconClick() },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        val bmp = iconBitmap
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = stringResource(R.string.modpack_icon),
-                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.FolderZip,
-                                contentDescription = stringResource(R.string.modpack_icon),
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val bmp = iconBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = stringResource(R.string.modpack_icon),
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.FolderZip,
+                            contentDescription = stringResource(R.string.modpack_icon),
+                            modifier = Modifier.size(24.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = modpack.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (isActive) FontWeight.SemiBold else null,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(
-                            R.string.modpack_mod_count_ratio,
-                            modpack.enabledModCount,
-                            modpack.modCount
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    val versionCompatible = ModpackManager.isGameVersionCompatible(
-                        modpack.gameVersion,
-                        gameVersion
-                    )
-                    Text(
-                        text = if (modpack.gameVersion.isBlank()) {
-                            stringResource(R.string.modpack_game_version_unset)
-                        } else {
-                            stringResource(R.string.modpack_game_version_value, modpack.gameVersion)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (!versionCompatible) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (isActive) {
-                        Spacer(Modifier.height(6.dp))
-                        ActiveBadge()
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                RadioButton(selected = isActive, onClick = onSelect)
             }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = modpack.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (isActive) FontWeight.SemiBold else null,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(
+                        R.string.modpack_mod_count_ratio,
+                        modpack.enabledModCount,
+                        modpack.modCount
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(2.dp))
+                val versionCompatible = ModpackManager.isGameVersionCompatible(
+                    modpack.gameVersion,
+                    gameVersion
+                )
+                Text(
+                    text = if (modpack.gameVersion.isBlank()) {
+                        stringResource(R.string.modpack_game_version_unset)
+                    } else {
+                        stringResource(R.string.modpack_game_version_value, modpack.gameVersion)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (!versionCompatible) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isActive) {
+                    Spacer(Modifier.height(6.dp))
+                    ActiveBadge()
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            val activate = stringResource(R.string.modpack_select_active)
+            RadioButton(
+                selected = isActive,
+                onClick = onSelect,
+                modifier = Modifier.semantics { contentDescription = "$activate · ${modpack.name}" }
             )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = onEdit) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.modpack_edit))
-                }
-                TextButton(
-                    onClick = onDelete,
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.delete))
-                }
-            }
+            ModActionsMenu(
+                name = modpack.name,
+                editLabel = stringResource(R.string.modpack_edit),
+                onEdit = onEdit,
+                onDelete = onDelete
+            )
         }
     }
 }
@@ -595,13 +569,13 @@ private fun ModpackCard(
 private fun ActiveBadge() {
     Surface(
         shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+        color = MaterialTheme.colorScheme.primaryContainer
     ) {
         Text(
             text = stringResource(R.string.modpack_active),
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary
+            color = MaterialTheme.colorScheme.onPrimaryContainer
         )
     }
 }
@@ -785,7 +759,8 @@ private fun EditModpackDialog(
 }
 
 @Composable
-private fun ModpackActionsFab(
+private fun ModpackActionsMenu(
+    inToolbar: Boolean,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onCreate: () -> Unit,
@@ -803,7 +778,11 @@ private fun ModpackActionsFab(
     )
 
     Box(modifier = modifier) {
-        if (backdrop != null) {
+        if (inToolbar) {
+            IconButton(onClick = { onExpandedChange(!expanded) }) {
+                Icon(Icons.Filled.Add, contentDescription = description, modifier = Modifier.rotate(rotation))
+            }
+        } else if (backdrop != null) {
             Box(
                 modifier = Modifier
                     .size(56.dp)
@@ -831,10 +810,11 @@ private fun ModpackActionsFab(
                 )
             }
         }
+        if (!expanded) return@Box
         DropdownMenu(
-            expanded = expanded,
+            expanded = true,
             onDismissRequest = { onExpandedChange(false) },
-            offset = DpOffset(0.dp, (-8).dp),
+            offset = if (inToolbar) DpOffset.Zero else DpOffset(0.dp, (-8).dp),
             shape = RoundedCornerShape(16.dp),
             containerColor = MaterialTheme.colorScheme.surface,
             shadowElevation = 6.dp,
@@ -880,13 +860,9 @@ private fun ModpackActionsFab(
 @Composable
 private fun EmptyModpacksCard() {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(RoundedCornerShape(16.dp)),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = glassContainerColor(MaterialTheme.colorScheme.surfaceVariant)
-        )
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(
             modifier = Modifier
@@ -1180,7 +1156,7 @@ private fun ShortcutActionButton(
         )
     ) {
         Icon(
-            imageVector = Icons.Filled.AddToHomeScreen,
+            imageVector = Icons.AutoMirrored.Filled.AddToHomeScreen,
             contentDescription = null
         )
         Spacer(Modifier.width(8.dp))

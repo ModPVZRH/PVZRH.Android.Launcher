@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,12 +37,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -75,18 +77,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import com.bepinex.android.ui.components.rememberRemoteImage
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
@@ -219,6 +224,8 @@ internal fun MarketScreen(
     val glass = LocalLiquidGlass.current
     val contentBackdrop = if (glass) rememberLayerBackdrop() else null
     val refractBackdrop = contentBackdrop?.let { rememberCombinedBackdrop(LocalBackdrop.current ?: it, it) }
+    // Keep results reachable above the keyboard and on short landscape screens.
+    val scrollFilters = LocalConfiguration.current.screenHeightDp < 500 || searchExpanded
     val showMarketBars = !isLoading && !(loadFailed && mods.isEmpty())
     val marketBars: @Composable () -> Unit = {
         MarketFilterBar(
@@ -262,14 +269,17 @@ internal fun MarketScreen(
                 title = {
                     Text(
                         text = stringResource(R.string.market_explore),
-                        fontWeight = FontWeight.SemiBold
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 actions = {
                     if (!showingAuthorDirectory) Box {
                         IconButton(onClick = { sortMenuExpanded = true }) {
                             Icon(
-                                imageVector = Icons.Filled.Sort,
+                                imageVector = Icons.AutoMirrored.Filled.Sort,
                                 contentDescription = stringResource(R.string.market_sort)
                             )
                         }
@@ -333,18 +343,14 @@ internal fun MarketScreen(
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = glassContainerColor(
-                            MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        focusedContainerColor = glassContainerColor(
-                            MaterialTheme.colorScheme.surfaceVariant
-                        ),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                         focusedBorderColor = MaterialTheme.colorScheme.primary
                     )
                 )
             }
-            if (showMarketBars) {
+            if (showMarketBars && !scrollFilters) {
                 marketBars()
             }
             }
@@ -385,22 +391,6 @@ internal fun MarketScreen(
                         }
                     }
                 }
-                showingAuthorDirectory && authorDirectory.isEmpty() -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = stringResource(R.string.market_empty),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                filteredMods.isEmpty() && !showingAuthorDirectory -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = stringResource(R.string.market_empty),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
                 else -> {
                     LazyColumn(
                         state = listState,
@@ -408,7 +398,20 @@ internal fun MarketScreen(
                         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (showingAuthorDirectory) {
+                        if (showMarketBars && scrollFilters) {
+                            item(key = "market-filters") { Column { marketBars() } }
+                        }
+                        val empty = if (showingAuthorDirectory) authorDirectory.isEmpty() else filteredMods.isEmpty()
+                        if (empty) {
+                            item {
+                                Box(Modifier.fillMaxWidth().fillParentMaxHeight(.6f), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = stringResource(R.string.market_empty),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else if (showingAuthorDirectory) {
                             items(authorDirectory, key = { "author-dir-${it.first}" }) { (author, count) ->
                                 MarketAuthorRow(
                                     author = author,
@@ -558,10 +561,7 @@ private fun MarketFilterBar(
     onFilterChange: (MarketFilter) -> Unit,
     onTagSelect: (String?) -> Unit
 ) {
-    val chipColors = marketGlassChipColors(
-        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-        selectedLabelColor = MaterialTheme.colorScheme.primary
-    )
+    val chipColors = marketChipColors()
     val allSelected = filter == MarketFilter.All && selectedTagId == null
 
     LazyRow(
@@ -615,46 +615,26 @@ private fun MarketFilterBar(
         items(tags, key = { "tag-${it.id.ifEmpty { it.name }}" }) { tag ->
             val selected = selectedTagId != null &&
                 (tag.id == selectedTagId || tag.name == selectedTagId)
-            val tagColor = remember(tag.color) { parseMarketTagColor(tag.color) }
             FilterChip(
                 selected = selected,
                 onClick = { onTagSelect(if (selected) null else tag.id.ifEmpty { tag.name }) },
                 label = { Text(tag.name) },
-                colors = marketGlassChipColors(
-                    selectedContainerColor = (tagColor ?: MaterialTheme.colorScheme.primary)
-                        .copy(alpha = 0.16f),
-                    selectedLabelColor = tagColor ?: MaterialTheme.colorScheme.primary
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = selected,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                    selectedBorderColor = (tagColor ?: MaterialTheme.colorScheme.primary)
-                        .copy(alpha = 0.45f)
-                )
+                colors = chipColors,
+                border = marketChipBorder(selected)
             )
         }
     }
 }
 
 @Composable
-private fun marketGlassChipColors(
-    selectedContainerColor: Color,
-    selectedLabelColor: Color
-) = if (LocalLiquidGlass.current) {
-    FilterChipDefaults.filterChipColors(
-        containerColor = Color.Transparent,
-        labelColor = MaterialTheme.colorScheme.onSurface,
-        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        selectedContainerColor = selectedContainerColor,
-        selectedLabelColor = selectedLabelColor
-    )
-} else {
-    FilterChipDefaults.filterChipColors(
-        selectedContainerColor = selectedContainerColor,
-        selectedLabelColor = selectedLabelColor
-    )
-}
+private fun marketChipColors() = FilterChipDefaults.filterChipColors(
+    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    labelColor = MaterialTheme.colorScheme.onSurface,
+    iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+)
 
 @Composable
 private fun marketChipBorder(selected: Boolean) = FilterChipDefaults.filterChipBorder(
@@ -670,10 +650,7 @@ private fun MarketCategoryBar(
     selectedId: String?,
     onSelect: (String?) -> Unit
 ) {
-    val chipColors = marketGlassChipColors(
-        selectedContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
-        selectedLabelColor = MaterialTheme.colorScheme.secondary
-    )
+    val chipColors = marketChipColors()
 
     LazyRow(
         modifier = Modifier
@@ -688,12 +665,7 @@ private fun MarketCategoryBar(
                 onClick = { onSelect(null) },
                 label = { Text(stringResource(R.string.market_category_all)) },
                 colors = chipColors,
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = selectedId == null,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                    selectedBorderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
-                )
+                border = marketChipBorder(selectedId == null)
             )
         }
         items(categories, key = { it.id }) { category ->
@@ -702,12 +674,7 @@ private fun MarketCategoryBar(
                 onClick = { onSelect(if (selectedId == category.id) null else category.id) },
                 label = { Text(category.name) },
                 colors = chipColors,
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = selectedId == category.id,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                    selectedBorderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
-                )
+                border = marketChipBorder(selectedId == category.id)
             )
         }
     }
@@ -720,11 +687,10 @@ private fun MarketAuthorRow(
     onClick: () -> Unit
 ) {
     Card(
+        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .clickable(onClick = onClick)
-            .glassSurface(MarketCardShape),
+            .padding(horizontal = 16.dp),
         shape = MarketCardShape,
         colors = marketCardColors(),
         elevation = marketCardElevation()
@@ -829,14 +795,11 @@ private fun MarketHotCard(
     onClick: () -> Unit
 ) {
     Card(
-        modifier = Modifier
-            .width(124.dp)
-            .clickable(onClick = onClick)
-            .glassSurface(MarketCardShape),
+        onClick = onClick,
+        modifier = Modifier.width(128.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.65f)),
         shape = MarketCardShape,
         colors = marketCardColors(),
-        elevation = marketCardElevation(),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        elevation = marketCardElevation()
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -845,7 +808,6 @@ private fun MarketHotCard(
             Box {
                 ModIcon(
                     url = mod.iconUrl,
-                    name = mod.localizedName(preferChinese),
                     modifier = Modifier.size(76.dp)
                 )
                 if (mod.isFeatured) {
@@ -864,6 +826,7 @@ private fun MarketHotCard(
                 text = mod.localizedName(preferChinese),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
                 minLines = 2,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -891,14 +854,11 @@ private fun MarketModCard(
 ) {
     val mod = row.mod
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .glassSurface(MarketCardShape),
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
         shape = MarketCardShape,
         colors = marketCardColors(),
-        elevation = marketCardElevation(),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        elevation = marketCardElevation()
     ) {
         Row(
             modifier = Modifier
@@ -908,7 +868,6 @@ private fun MarketModCard(
         ) {
             ModIcon(
                 url = mod.iconUrl,
-                name = mod.localizedName(preferChinese),
                 modifier = Modifier.size(58.dp)
             )
             Spacer(Modifier.width(14.dp))
@@ -919,9 +878,8 @@ private fun MarketModCard(
                 ) {
                     Text(
                         text = mod.localizedName(preferChinese),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
@@ -934,8 +892,6 @@ private fun MarketModCard(
                             modifier = Modifier.size(16.dp)
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    MarketTagChip(mod)
                 }
                 Text(
                     text = buildString {
@@ -947,13 +903,11 @@ private fun MarketModCard(
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (mod.tags.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    MarketApiTagRow(tags = mod.tags, maxCount = 3)
-                }
+                Spacer(Modifier.height(4.dp))
+                MarketTags(mod, maxCount = 3)
                 val description = row.summary
                 if (description.isNotBlank()) {
                     Text(
@@ -965,45 +919,35 @@ private fun MarketModCard(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = formatDownloadCount(mod.downloadCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Icon(
-                        imageVector = Icons.Filled.Sync,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = relativeTimeLabel(mod.timestamp, row.updated),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (mod.supportedVersions.isNotBlank()) {
-                        Spacer(Modifier.width(12.dp))
-                        MarketCompatibleLabel(
-                            versions = mod.supportedVersions,
-                            gameVersion = gameVersion,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                }
+                MarketStats(
+                    downloads = formatDownloadCount(mod.downloadCount),
+                    updated = relativeTimeLabel(mod.timestamp, row.updated),
+                    versions = mod.supportedVersions,
+                    gameVersion = gameVersion
+                )
             }
         }
+    }
+}
+
+@Composable
+internal fun MarketStats(
+    downloads: String,
+    updated: String,
+    versions: String = "",
+    gameVersion: String = ""
+) {
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(Icons.Filled.Download, null, Modifier.size(14.dp), tint = tint)
+            Text(downloads, style = MaterialTheme.typography.labelSmall, color = tint)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(Icons.Filled.Sync, null, Modifier.size(14.dp), tint = tint)
+            Text(updated, style = MaterialTheme.typography.labelSmall, color = tint)
+        }
+        if (versions.isNotBlank()) MarketCompatibleLabel(versions, gameVersion)
     }
 }
 
@@ -1033,7 +977,7 @@ internal val MarketCardShape = RoundedCornerShape(18.dp)
 
 @Composable
 internal fun marketCardColors() = CardDefaults.cardColors(
-    containerColor = glassContainerColor(MaterialTheme.colorScheme.surface),
+    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     contentColor = MaterialTheme.colorScheme.onSurface
 )
 
@@ -1041,88 +985,54 @@ internal fun marketCardColors() = CardDefaults.cardColors(
 internal fun marketCardElevation() = CardDefaults.cardElevation(defaultElevation = 0.dp)
 
 @Composable
-internal fun MarketApiTagRow(
-    tags: List<MarketTag>,
-    maxCount: Int = 4
-) {
-    Row(
+internal fun MarketTags(mod: MarketMod, maxCount: Int = 4) {
+    val scheme = MaterialTheme.colorScheme
+    val type = when {
+        mod.isPreposition -> R.string.market_tag_preposition
+        mod.isModpack -> R.string.market_tag_modpack
+        else -> R.string.market_tag_mod
+    }
+    FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        tags.take(maxCount).forEach { tag ->
-            MarketApiTagChip(tag)
+        val typeLabel = stringResource(type)
+        MarketTagChip(typeLabel, scheme.primaryContainer, scheme.onPrimaryContainer)
+        var shown = 0
+        for (tag in mod.tags) {
+            if (shown == maxCount) break
+            if (tag.name.equals(typeLabel, ignoreCase = true)) continue
+            shown++
+            val tint = remember(tag.color) { parseMarketTagColor(tag.color) }
+            MarketTagChip(tag.name, marketTagBackground(tint, scheme), scheme.onSurface)
         }
     }
 }
 
-@Composable
-internal fun MarketApiTagChip(tag: MarketTag) {
-    val parsed = remember(tag.color) { parseMarketTagColor(tag.color) }
-    val container = parsed?.copy(alpha = 0.16f) ?: MaterialTheme.colorScheme.secondaryContainer
-    val content = parsed ?: MaterialTheme.colorScheme.onSecondaryContainer
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = container
-    ) {
-        Text(
-            text = tag.name,
-            style = MaterialTheme.typography.labelSmall,
-            color = content,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            maxLines = 1
-        )
-    }
-}
-
-private fun parseMarketTagColor(raw: String): androidx.compose.ui.graphics.Color? {
-    val value = raw.trim()
-    if (value.isEmpty()) return null
-    return runCatching {
-        androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(value))
-    }.getOrNull()
-}
+// Remote colors can be arbitrarily bright or dark. Use them only as a wash under theme text.
+internal fun marketTagBackground(tint: Color?, scheme: ColorScheme): Color =
+    tint?.copy(alpha = 0.16f)?.compositeOver(scheme.surfaceContainerLow) ?: scheme.surfaceVariant
 
 @Composable
-internal fun MarketTagChip(mod: MarketMod) {
-    val scheme = MaterialTheme.colorScheme
-    val (label, container, content, border) = when {
-        mod.isPreposition -> Quad(
-            stringResource(R.string.market_tag_preposition),
-            scheme.primary.copy(alpha = 0.14f),
-            scheme.primary,
-            scheme.primary.copy(alpha = 0.35f)
-        )
-        mod.isModpack -> Quad(
-            stringResource(R.string.market_tag_modpack),
-            scheme.primary.copy(alpha = 0.10f),
-            scheme.primary,
-            scheme.primary.copy(alpha = 0.28f)
-        )
-        else -> Quad(
-            stringResource(R.string.market_tag_mod),
-            scheme.surface,
-            scheme.onSurfaceVariant,
-            scheme.outlineVariant
-        )
-    }
-    val capsule = RoundedCornerShape(50)
-    Surface(
-        modifier = Modifier.glassSurface(capsule),
-        shape = capsule,
-        color = glassContainerColor(container),
-        border = BorderStroke(1.dp, border)
-    ) {
+private fun MarketTagChip(label: String, background: Color, content: Color) {
+    Surface(shape = RoundedCornerShape(50), color = background, contentColor = content) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = content,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            maxLines = 1
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
-private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+private fun parseMarketTagColor(raw: String): Color? {
+    val value = raw.trim()
+    if (value.isEmpty()) return null
+    return runCatching {
+        Color(android.graphics.Color.parseColor(value))
+    }.getOrNull()
+}
 
 private object LauncherIcon {
     @Volatile private var icon: ImageBitmap? = null
@@ -1135,7 +1045,6 @@ private object LauncherIcon {
 @Composable
 internal fun ModIcon(
     url: String?,
-    name: String,
     modifier: Modifier = Modifier
 ) {
     val size = with(LocalDensity.current) { 76.dp.roundToPx() }
@@ -1150,7 +1059,7 @@ internal fun ModIcon(
     ) {
         Image(
             bitmap = bitmap ?: fallbackIcon,
-            contentDescription = name,
+            contentDescription = null,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop
         )

@@ -3,7 +3,7 @@ package com.bepinex.android.ui.liquid
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -259,6 +259,7 @@ fun LiquidSideTabs(
 
 @Composable
 fun ColumnScope.LiquidSideTab(
+    selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
@@ -267,7 +268,8 @@ fun ColumnScope.LiquidSideTab(
     Column(
         modifier
             .clip(Capsule())
-            .clickable(
+            .selectable(
+                selected = selected,
                 interactionSource = null,
                 indication = null,
                 role = Role.Tab,

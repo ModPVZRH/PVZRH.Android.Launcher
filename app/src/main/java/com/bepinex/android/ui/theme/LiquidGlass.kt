@@ -38,11 +38,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -342,64 +340,30 @@ fun Modifier.liquidGlass(backdrop: Backdrop, shape: Shape, dark: Boolean): Modif
         )
 }
 
-@Immutable
-private data class GlassWallpaper(
-    val background: Color,
-    val primary: Color,
-    val secondary: Color,
-    val tertiary: Color,
-)
-
 @Composable
-private fun rememberGlassWallpaper(): GlassWallpaper {
+private fun rememberGlassWallpaper(): Brush {
     val scheme = MaterialTheme.colorScheme
-    return GlassWallpaper(
-        background = scheme.background,
-        primary = scheme.primary,
-        secondary = scheme.secondary,
-        tertiary = scheme.tertiary,
-    )
+    return remember(scheme.background, scheme.primary, scheme.secondary, scheme.tertiary) {
+        val base = scheme.background
+        Brush.linearGradient(
+            listOf(
+                scheme.primary.copy(alpha = .16f).compositeOver(base),
+                base,
+                scheme.secondary.copy(alpha = .11f).compositeOver(base),
+                scheme.tertiary.copy(alpha = .10f).compositeOver(base)
+            )
+        )
+    }
 }
 
 @Composable
 private fun LiquidGlassWallpaper(modifier: Modifier = Modifier) {
     val wallpaper = rememberGlassWallpaper()
-    Canvas(modifier) { drawThemedWallpaper(wallpaper) }
-}
-
-private fun Color.tintOn(base: Color, alpha: Float): Color = copy(alpha = alpha).compositeOver(base)
-
-private fun DrawScope.drawThemedWallpaper(wallpaper: GlassWallpaper) {
-    val base = wallpaper.background
-    drawRect(base)
-    drawRect(
-        Brush.linearGradient(
-            listOf(
-                base,
-                wallpaper.primary.tintOn(base, 0.22f),
-                wallpaper.secondary.tintOn(base, 0.16f),
-            )
-        )
-    )
-    drawCircle(
-        color = wallpaper.primary.tintOn(base, 0.28f),
-        radius = size.minDimension * 0.42f,
-        center = Offset(size.width * 0.12f, size.height * 0.18f)
-    )
-    drawCircle(
-        color = wallpaper.secondary.tintOn(base, 0.22f),
-        radius = size.minDimension * 0.48f,
-        center = Offset(size.width * 0.92f, size.height * 0.34f)
-    )
-    drawCircle(
-        color = wallpaper.tertiary.tintOn(base, 0.18f),
-        radius = size.minDimension * 0.32f,
-        center = Offset(size.width * 0.5f, size.height * 0.88f)
-    )
+    Canvas(modifier) { drawRect(wallpaper) }
 }
 
 /** Draws the wallpaper inside the glass panel so dialog blur cannot spill past the window. */
-private class DialogWallpaperBackdrop(val wallpaper: GlassWallpaper) : Backdrop {
+private class DialogWallpaperBackdrop(val wallpaper: Brush) : Backdrop {
     override val isCoordinatesDependent: Boolean = false
 
     override fun DrawScope.drawBackdrop(
@@ -407,7 +371,7 @@ private class DialogWallpaperBackdrop(val wallpaper: GlassWallpaper) : Backdrop 
         coordinates: LayoutCoordinates?,
         layerBlock: (GraphicsLayerScope.() -> Unit)?
     ) {
-        drawThemedWallpaper(wallpaper)
+        drawRect(wallpaper)
     }
 }
 

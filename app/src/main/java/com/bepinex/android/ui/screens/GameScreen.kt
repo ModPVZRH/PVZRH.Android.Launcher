@@ -1,8 +1,6 @@
 package com.bepinex.android.ui.screens
 
 import android.graphics.drawable.Drawable
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +17,8 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -30,6 +30,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.PlayArrow
@@ -37,7 +39,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.Announcement
+import androidx.compose.material.icons.automirrored.outlined.Announcement
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Button
@@ -45,7 +47,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -55,7 +57,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -63,7 +64,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,17 +78,10 @@ import androidx.core.graphics.drawable.toBitmap
 import com.bepinex.android.GameDetector
 import com.bepinex.android.R
 import com.bepinex.android.ui.onboarding.LocalCoachMarkTargets
-import com.bepinex.android.ui.theme.LocalLiquidGlass
 import com.bepinex.android.ui.theme.glassContainerColor
 import com.bepinex.android.ui.theme.glassSurface
 import com.bepinex.android.ui.theme.glassTopBarColors
 
-/**
- * Main game selection and mod management screen.
- *
- * The screen keeps the scan result as the primary content, then presents the
- * selected game's status and actions in a clear top-to-bottom hierarchy.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GameScreen(
@@ -101,6 +100,7 @@ fun GameScreen(
     onRescan: () -> Unit,
     onLaunch: () -> Unit,
     onManageSaves: () -> Unit,
+    onManageModpacks: () -> Unit,
     onExportLogs: () -> Unit,
     onShowAnnouncement: () -> Unit = {},
     showIncompleteBanner: Boolean = false,
@@ -112,19 +112,25 @@ fun GameScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "PVZRH",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Launcher",
-                            fontWeight = FontWeight.Light,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
+                    BoxWithConstraints {
+                        val compact = maxWidth < 184.dp * LocalDensity.current.fontScale
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "PVZRH",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!compact) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Launcher",
+                                    fontWeight = FontWeight.Normal,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 },
                 windowInsets = WindowInsets.safeDrawing.only(
@@ -138,7 +144,7 @@ fun GameScreen(
                     val coachTargets = LocalCoachMarkTargets.current
                     IconButton(onClick = onShowAnnouncement) {
                         Icon(
-                            imageVector = Icons.Outlined.Announcement,
+                            imageVector = Icons.AutoMirrored.Outlined.Announcement,
                             contentDescription = stringResource(R.string.update_announcement)
                         )
                     }
@@ -172,13 +178,13 @@ fun GameScreen(
                 .padding(padding)
         ) {
             val horizontalPadding = if (maxWidth >= 600.dp) 24.dp else 16.dp
-            val contentMaxWidth = if (maxWidth >= 840.dp) 760.dp else maxWidth
+            val twoColumns = maxWidth >= 640.dp
 
             LazyColumn(
                 state = listState,
                 modifier = Modifier
+                    .widthIn(max = 960.dp)
                     .fillMaxWidth()
-                    .widthIn(max = contentMaxWidth)
                     .align(Alignment.TopCenter)
                     .padding(horizontal = horizontalPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -211,61 +217,82 @@ fun GameScreen(
                         }
                     }
                 }
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = stringResource(R.string.scan_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (!isScanning && detectedGames.isNotEmpty()) {
-                            Text(
-                                text = detectedGames.size.toString(),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                when {
+                    isScanning -> item { ScanningCard() }
+                    detectedGames.isEmpty() -> item { EmptyGamesCard(onRescan = onRescan) }
+                }
+                selectedGame?.let { game ->
+                    item(key = "selected-${game.packageName}") {
+                        val coachTargets = LocalCoachMarkTargets.current
+                        val gameInfo: @Composable () -> Unit = {
+                            GameHeader(game, isFrameworkReady, isExtracting, extractionError, twoColumns)
+                        }
+                        val actions: @Composable () -> Unit = {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = MaterialTheme.shapes.extraLarge
+                            ) {
+                                Column {
+                                    GameActionRow(
+                                        icon = if (activeModpackName == null) Icons.Outlined.Block else Icons.Filled.FolderZip,
+                                        title = activeModpackName ?: stringResource(R.string.modpack_vanilla),
+                                        summary = if (activeModpackName == null) {
+                                            stringResource(R.string.modpack_vanilla_desc)
+                                        } else {
+                                            stringResource(R.string.modpack_mod_count_ratio,
+                                                activeModpackEnabledCount, activeModpackModCount)
+                                        },
+                                        onClick = onManageModpacks
+                                    )
+                                    HorizontalDivider(
+                                        Modifier.padding(start = 68.dp, end = 16.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f)
+                                    )
+                                    GameActionRow(
+                                        icon = Icons.Outlined.Save,
+                                        title = stringResource(R.string.game_manage_saves),
+                                        summary = stringResource(R.string.game_manage_saves_desc),
+                                        onClick = onManageSaves,
+                                        modifier = if (coachTargets != null) {
+                                            Modifier.onGloballyPositioned(coachTargets::updateSaves)
+                                        } else Modifier
+                                    )
+                                }
+                            }
+                            LaunchButton(
+                                isFrameworkReady, isExtracting, extractionStatus, extractionError,
+                                isSwitchingModpack, onLaunch,
+                                modifier = if (coachTargets != null) {
+                                    Modifier.onGloballyPositioned(coachTargets::updateLaunch)
+                                } else Modifier
                             )
+                        }
+                        if (twoColumns) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                Column(Modifier.weight(1f)) { gameInfo() }
+                                Column(Modifier.weight(1f), Arrangement.spacedBy(16.dp)) { actions() }
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                gameInfo()
+                                actions()
+                            }
                         }
                     }
                 }
 
-                when {
-                    isScanning -> item { ScanningCard() }
-                    detectedGames.isEmpty() -> item { EmptyGamesCard(onRescan = onRescan) }
-                    else -> items(
-                        items = detectedGames,
-                        key = { it.packageName }
-                    ) { game ->
-                        GameSelectionCard(
-                            game = game,
-                            isSelected = game.packageName == selectedGame?.packageName,
-                            onClick = { onSelectGame(game) }
+                // The selected install already has a launch panel. Only offer alternatives here.
+                val alternatives = detectedGames.filterNot { it.packageName == selectedGame?.packageName }
+                if (!isScanning && alternatives.isNotEmpty()) {
+                    item {
+                        Text(
+                            stringResource(if (selectedGame == null) R.string.nav_games else R.string.other_games),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(top = 8.dp).semantics { heading() }
                         )
                     }
-                }
-
-                selectedGame?.let { game ->
-                    item(key = "selected-${game.packageName}") {
-                        SelectedGameCard(
-                            game = game,
-                            isFrameworkReady = isFrameworkReady,
-                            isExtracting = isExtracting,
-                            extractionStatus = extractionStatus,
-                            extractionError = extractionError,
-                            activeModpackName = activeModpackName,
-                            activeModpackEnabledCount = activeModpackEnabledCount,
-                            activeModpackModCount = activeModpackModCount,
-                            onLaunch = onLaunch,
-                            onManageSaves = onManageSaves,
-                            isSwitchingModpack = isSwitchingModpack
-                        )
+                    items(alternatives, key = { it.packageName }) { game ->
+                        GameSelectionCard(game, onClick = { onSelectGame(game) })
                     }
                 }
             }
@@ -276,13 +303,9 @@ fun GameScreen(
 @Composable
 private fun ScanningCard() {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(RoundedCornerShape(16.dp)),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = glassContainerColor(MaterialTheme.colorScheme.surfaceVariant)
-        )
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Row(
             modifier = Modifier
@@ -304,13 +327,9 @@ private fun ScanningCard() {
 @Composable
 private fun EmptyGamesCard(onRescan: () -> Unit) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(RoundedCornerShape(16.dp)),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = glassContainerColor(MaterialTheme.colorScheme.surfaceVariant)
-        )
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Column(
             modifier = Modifier
@@ -350,25 +369,13 @@ private fun EmptyGamesCard(onRescan: () -> Unit) {
 @Composable
 private fun GameSelectionCard(
     game: GameDetector.DetectedGame,
-    isSelected: Boolean,
     onClick: () -> Unit
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .glassSurface(RoundedCornerShape(14.dp)),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = glassContainerColor(
-                if (isSelected) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                }
-            )
-        )
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Row(
             modifier = Modifier
@@ -400,318 +407,171 @@ private fun GameSelectionCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (isSelected) {
-                Spacer(Modifier.width(8.dp))
-                Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
         }
     }
 }
 
 @Composable
-private fun SelectedGameCard(
+private fun GameHeader(
     game: GameDetector.DetectedGame,
-    isFrameworkReady: Boolean,
-    isExtracting: Boolean,
-    extractionStatus: String,
-    extractionError: String? = null,
-    activeModpackName: String?,
-    activeModpackEnabledCount: Int,
-    activeModpackModCount: Int,
-    onLaunch: () -> Unit,
-    onManageSaves: () -> Unit,
-    isSwitchingModpack: Boolean = false
+    ready: Boolean,
+    extracting: Boolean,
+    error: String?,
+    twoColumns: Boolean
 ) {
-    val coachTargets = LocalCoachMarkTargets.current
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize()
-            .glassSurface(RoundedCornerShape(18.dp)),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = glassContainerColor(MaterialTheme.colorScheme.surface)
-        ),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = if (LocalLiquidGlass.current) 0.dp else 1.dp
-        )
-    ) {
-        Column(Modifier.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                GameIcon(game.icon, Modifier.size(60.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = game.label,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = game.packageName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "v${game.versionName} · IL2CPP · arm64-v8a",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            ModpackChip(
-                activeModpackName = activeModpackName,
-                activeModpackEnabledCount = activeModpackEnabledCount,
-                activeModpackModCount = activeModpackModCount
-            )
-
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+    val colors = MaterialTheme.colorScheme
+    val largeText = LocalDensity.current.fontScale > 1.3f
+    val failed = !ready && !extracting && error != null
+    Surface(color = colors.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
+        Column {
+            Box(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = if (twoColumns || largeText) 88.dp else 112.dp)
+                    .gameGarden()
+                    .padding(16.dp)
             ) {
-                StatusChip(
-                    isFrameworkReady = isFrameworkReady,
-                    isExtracting = isExtracting,
-                    hasError = extractionError != null,
-                    modifier = Modifier.weight(1f)
-                )
-                ManageSavesButton(
-                    onClick = onManageSaves,
-                    modifier = if (coachTargets != null) {
-                        Modifier.onGloballyPositioned(coachTargets::updateSaves)
-                    } else Modifier
-                )
-            }
-
-            AnimatedVisibility(visible = isExtracting) {
-                Column {
-                    Spacer(Modifier.height(14.dp))
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (extractionStatus.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = extractionStatus,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                if (largeText) {
+                    GameIcon(game.icon, Modifier.size(52.dp))
+                } else {
+                    Surface(
+                        color = colors.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth(.62f).wrapContentWidth(Alignment.Start)
+                    ) {
+                        FrameworkStatus(ready, failed, Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
                     }
                 }
             }
-
-            if (!isExtracting && !extractionError.isNullOrBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = extractionError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Row(
+                modifier = Modifier.padding(if (twoColumns) 14.dp else 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (!largeText) GameIcon(game.icon, Modifier.size(if (twoColumns) 52.dp else 60.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (largeText) FrameworkStatus(ready, failed)
+                    Text(
+                        game.label,
+                        style = if (largeText || twoColumns) MaterialTheme.typography.titleMedium
+                            else MaterialTheme.typography.titleLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Text(
+                        "v${game.versionName} · IL2CPP · arm64-v8a",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant
+                    )
+                    Text(
+                        game.packageName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-
-            if (isSwitchingModpack) {
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.modpack_switching),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(Modifier.height(18.dp))
-            SelectedGameActions(
-                canLaunch = !isExtracting && !isSwitchingModpack,
-                isFrameworkReady = isFrameworkReady,
-                isSwitchingModpack = isSwitchingModpack,
-                onLaunch = onLaunch,
-                modifier = if (coachTargets != null) {
-                    Modifier.onGloballyPositioned(coachTargets::updateLaunch)
-                } else Modifier
-            )
         }
     }
 }
 
 @Composable
-private fun SelectedGameActions(
-    canLaunch: Boolean,
-    isFrameworkReady: Boolean,
-    isSwitchingModpack: Boolean = false,
-    onLaunch: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    com.bepinex.android.ui.liquid.LiquidButton(
-        onClick = onLaunch,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(56.dp),
-        enabled = canLaunch
+private fun FrameworkStatus(ready: Boolean, failed: Boolean, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(Icons.Filled.PlayArrow, contentDescription = null)
-        Spacer(Modifier.width(8.dp))
+        if (failed || ready) {
+            Icon(
+                if (failed) Icons.Filled.Warning else Icons.Filled.CheckCircle,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = if (failed) colors.error else colors.primary
+            )
+        }
         Text(
-            text = stringResource(
-                when {
-                    isSwitchingModpack -> R.string.modpack_switching
-                    isFrameworkReady -> R.string.launch
-                    else -> R.string.framework_retry
-                }
-            ),
-            style = MaterialTheme.typography.titleMedium
+            stringResource(when {
+                ready -> R.string.framework_ready
+                failed -> R.string.framework_setup_failed
+                else -> R.string.framework_setting_up
+            }),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (failed) colors.error else colors.onSurface
         )
     }
 }
 
 @Composable
-private fun ManageSavesButton(
+private fun GameActionRow(
+    icon: ImageVector,
+    title: String,
+    summary: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val capsule = RoundedCornerShape(50)
-    FilledTonalButton(
-        onClick = onClick,
-        modifier = modifier
-            .height(40.dp)
-            .glassSurface(capsule),
-        shape = capsule,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = glassContainerColor(MaterialTheme.colorScheme.secondaryContainer),
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-        )
+    Row(
+        modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(
-            imageVector = Icons.Filled.FolderZip,
-            contentDescription = stringResource(R.string.game_manage_saves),
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = stringResource(R.string.game_manage_saves),
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Surface(
+            modifier = Modifier.size(40.dp),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.primaryContainer
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.padding(9.dp),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun StatusChip(
-    isFrameworkReady: Boolean,
-    isExtracting: Boolean,
-    hasError: Boolean,
+private fun LaunchButton(
+    ready: Boolean,
+    extracting: Boolean,
+    status: String,
+    error: String?,
+    switching: Boolean,
+    onLaunch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val failed = hasError && !isFrameworkReady && !isExtracting
-    val containerColor = when {
-        isFrameworkReady -> MaterialTheme.colorScheme.primaryContainer
-        failed -> MaterialTheme.colorScheme.errorContainer
-        else -> MaterialTheme.colorScheme.tertiaryContainer
-    }
-    val dotColor = when {
-        isFrameworkReady -> MaterialTheme.colorScheme.primary
-        failed -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.tertiary
-    }
-    val labelColor = when {
-        isFrameworkReady -> MaterialTheme.colorScheme.onPrimaryContainer
-        failed -> MaterialTheme.colorScheme.onErrorContainer
-        else -> MaterialTheme.colorScheme.onTertiaryContainer
-    }
-    val label = when {
-        isFrameworkReady -> stringResource(R.string.framework_ready)
-        failed -> stringResource(R.string.framework_setup_failed)
-        else -> stringResource(R.string.framework_setting_up)
-    }
-    val capsule = RoundedCornerShape(50)
-    Surface(
-        modifier = modifier.glassSurface(capsule),
-        shape = capsule,
-        color = glassContainerColor(containerColor)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                modifier = Modifier.size(8.dp),
-                shape = RoundedCornerShape(50),
-                color = dotColor
-            ) {}
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = labelColor
-            )
+    if (extracting || switching) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (extracting && status.isNotBlank()) {
+            Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    } else if (!error.isNullOrBlank()) {
+        Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
     }
-}
-@Composable
-private fun ModpackChip(
-    activeModpackName: String?,
-    activeModpackEnabledCount: Int,
-    activeModpackModCount: Int
-) {
-    val capsule = RoundedCornerShape(50)
-    val fill = if (activeModpackName != null) {
-        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(capsule),
-        shape = capsule,
-        color = glassContainerColor(fill)
+    Button(
+        onClick = onLaunch,
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp),
+        shape = RoundedCornerShape(18.dp),
+        enabled = !extracting && !switching
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = if (activeModpackName != null) Icons.Filled.FolderZip else Icons.Outlined.Block,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = if (activeModpackName != null) {
-                    MaterialTheme.colorScheme.secondary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
+        if (!extracting && !switching) {
+            Icon(if (ready) Icons.Filled.PlayArrow else Icons.Filled.Refresh, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text(
-                text = if (activeModpackName != null) {
-                    "$activeModpackName · " + stringResource(
-                        R.string.modpack_mod_count_ratio,
-                        activeModpackEnabledCount,
-                        activeModpackModCount
-                    )
-                } else {
-                    stringResource(R.string.modpack_vanilla)
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
+        Text(
+            stringResource(when {
+                switching -> R.string.modpack_switching
+                extracting -> R.string.framework_setting_up
+                ready -> R.string.launch
+                else -> R.string.framework_retry
+            }),
+            style = MaterialTheme.typography.titleMedium
+        )
     }
 }
 

@@ -426,6 +426,9 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 
+# Local Apple Design skill
+/.agents/skills/apple-design/
+
 # IDE
 .idea/
 .android/

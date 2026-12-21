@@ -21,7 +21,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -139,7 +138,8 @@ class MainActivity : ComponentActivity() {
         val lang = AppSettings.getLanguage(ctx)
         if (lang == AppSettings.Language.SYSTEM) return super.attachBaseContext(newBase)
         val locale = Locale.forLanguageTag(lang.key)
-        val config = Configuration(ctx.resources.configuration)
+        // Override only the locale so rotations and window resizing still update the UI.
+        val config = Configuration()
         config.setLocales(LocaleList(locale))
         super.attachBaseContext(ctx.createConfigurationContext(config))
     }

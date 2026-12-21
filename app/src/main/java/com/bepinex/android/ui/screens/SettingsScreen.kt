@@ -2,6 +2,11 @@ package com.bepinex.android.ui.screens
 
 import android.os.Build
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,20 +20,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
-import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
@@ -47,6 +53,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,14 +68,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.bepinex.android.R
 import com.bepinex.android.fusion.ToastHookGuard
 import com.bepinex.android.settings.AppSettings
 import com.bepinex.android.ui.theme.GlassAlertDialog
 import com.bepinex.android.ui.theme.LiquidGlassBarShape
-import com.bepinex.android.ui.theme.LiquidGlassPanelShape
-import com.bepinex.android.ui.theme.LocalLiquidGlass
 import com.bepinex.android.ui.theme.glassContainerColor
 import com.bepinex.android.ui.theme.glassSurface
 import com.bepinex.android.ui.theme.glassTopBarColors
@@ -142,7 +151,10 @@ fun SettingsScreen(
         topBar = {
             TopAppBar(
                 modifier = Modifier.glassSurface(LiquidGlassBarShape),
-                title = { Text(stringResource(R.string.settings_title)) },
+                title = {
+                    Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold)
+                },
                 windowInsets = WindowInsets.safeDrawing.only(
                     WindowInsetsSides.Horizontal + WindowInsetsSides.Top
                 ),
@@ -150,215 +162,178 @@ fun SettingsScreen(
             )
         }
     ) { padding ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .then(
-                    if (LocalLiquidGlass.current) {
-                        Modifier
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .glassSurface(LiquidGlassPanelShape)
-                    } else {
-                        Modifier
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)
+            ) {
+                item { SettingsSectionHeader(stringResource(R.string.settings_section_appearance)) }
+                item {
+                    SettingListItem(
+                        first = true,
+                        title = stringResource(R.string.settings_theme),
+                        summary = themeLabel(themeMode),
+                        icon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
+                        onClick = { showThemeDialog = true }
+                    )
+                }
+                item {
+                    SettingListItem(
+                        title = stringResource(R.string.settings_language),
+                        summary = languageLabel(language),
+                        icon = { Icon(Icons.Outlined.Language, contentDescription = null) },
+                        onClick = { showLanguageDialog = true }
+                    )
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    item {
+                        SettingListItem(
+                            title = stringResource(R.string.settings_dynamic_color),
+                            summary = stringResource(R.string.settings_dynamic_color_desc),
+                            icon = { Icon(Icons.Outlined.ColorLens, contentDescription = null) },
+                            checked = dynamicColor,
+                            onClick = { onDynamicColorChanged(!dynamicColor) }
+                        )
                     }
-                ),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
-        ) {
-            item { SettingsSectionHeader(stringResource(R.string.settings_section_appearance)) }
-            item {
-                SettingListItem(
-                    title = stringResource(R.string.settings_theme),
-                    summary = themeLabel(themeMode),
-                    icon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
-                    onClick = { showThemeDialog = true }
-                )
-            }
-            item {
-                SettingListItem(
-                    title = stringResource(R.string.settings_language),
-                    summary = languageLabel(language),
-                    icon = { Icon(Icons.Outlined.Language, contentDescription = null) },
-                    onClick = { showLanguageDialog = true }
-                )
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                }
+                if (AppSettings.supportsLiquidGlass()) {
+                    item {
+                        SettingListItem(
+                            title = stringResource(R.string.settings_liquid_glass),
+                            summary = stringResource(R.string.settings_liquid_glass_desc),
+                            icon = { Icon(Icons.Outlined.BlurOn, contentDescription = null) },
+                            checked = liquidGlass,
+                            onClick = { onLiquidGlassChanged(!liquidGlass) }
+                        )
+                    }
+                }
                 item {
                     SettingListItem(
-                        title = stringResource(R.string.settings_dynamic_color),
-                        summary = stringResource(R.string.settings_dynamic_color_desc),
-                        icon = { Icon(Icons.Outlined.ColorLens, contentDescription = null) },
-                        trailing = {
-                            com.bepinex.android.ui.liquid.LiquidToggle(
-                                checked = dynamicColor,
-                                onCheckedChange = { checked -> onDynamicColorChanged(checked) }
-                            )
-                        },
-                        onClick = { onDynamicColorChanged(!dynamicColor) }
+                        last = true,
+                        title = stringResource(R.string.settings_animation_disabled),
+                        summary = stringResource(R.string.settings_animation_disabled_desc),
+                        icon = { Icon(Icons.Outlined.Animation, contentDescription = null) },
+                        checked = animationDisabled,
+                        onClick = { onAnimationDisabledChanged(!animationDisabled) }
                     )
                 }
-            }
-            if (AppSettings.supportsLiquidGlass()) {
+
+                item { SettingsSectionHeader(stringResource(R.string.settings_section_ingame)) }
                 item {
                     SettingListItem(
-                        title = stringResource(R.string.settings_liquid_glass),
-                        summary = stringResource(R.string.settings_liquid_glass_desc),
-                        icon = { Icon(Icons.Outlined.BlurOn, contentDescription = null) },
-                        trailing = {
-                            com.bepinex.android.ui.liquid.LiquidToggle(
-                                checked = liquidGlass,
-                                onCheckedChange = onLiquidGlassChanged
-                            )
-                        },
-                        onClick = { onLiquidGlassChanged(!liquidGlass) }
+                        first = true,
+                        title = stringResource(R.string.settings_floating_log),
+                        summary = stringResource(R.string.settings_floating_log_desc),
+                        icon = { Icon(Icons.Outlined.Terminal, contentDescription = null) },
+                        checked = floatingLogInGame,
+                        onClick = { onFloatingLogInGameChanged(!floatingLogInGame) }
                     )
                 }
-            }
-            item {
-                SettingListItem(
-                    title = stringResource(R.string.settings_animation_disabled),
-                    summary = stringResource(R.string.settings_animation_disabled_desc),
-                    icon = { Icon(Icons.Outlined.Animation, contentDescription = null) },
-                    trailing = {
-                        com.bepinex.android.ui.liquid.LiquidToggle(
-                            checked = animationDisabled,
-                            onCheckedChange = onAnimationDisabledChanged
-                        )
-                    },
-                    onClick = { onAnimationDisabledChanged(!animationDisabled) }
-                )
-            }
-
-            item { SettingsSectionHeader(stringResource(R.string.settings_section_ingame)) }
-            item {
-                SettingListItem(
-                    title = stringResource(R.string.settings_floating_log),
-                    summary = stringResource(R.string.settings_floating_log_desc),
-                    icon = { Icon(Icons.Outlined.Terminal, contentDescription = null) },
-                    trailing = {
-                        com.bepinex.android.ui.liquid.LiquidToggle(
-                            checked = floatingLogInGame,
-                            onCheckedChange = { checked -> onFloatingLogInGameChanged(checked) }
-                        )
-                    },
-                    onClick = { onFloatingLogInGameChanged(!floatingLogInGame) }
-                )
-            }
-            item {
-                SettingListItem(
-                    title = stringResource(R.string.settings_floating_mod_menu),
-                    summary = stringResource(R.string.settings_floating_mod_menu_desc),
-                    icon = { Icon(Icons.Outlined.Widgets, contentDescription = null) },
-                    trailing = {
-                        com.bepinex.android.ui.liquid.LiquidToggle(
-                            checked = floatingModMenu,
-                            onCheckedChange = { checked -> onFloatingModMenuChanged(checked) }
-                        )
-                    },
-                    onClick = { onFloatingModMenuChanged(!floatingModMenu) }
-                )
-            }
-            item {
-                SettingListItem(
-                    title = stringResource(R.string.settings_unstripped_libunity),
-                    summary = stringResource(R.string.settings_unstripped_libunity_desc),
-                    icon = { Icon(Icons.Outlined.Code, contentDescription = null) },
-                    trailing = {
-                        com.bepinex.android.ui.liquid.LiquidToggle(
-                            checked = useUnstrippedLibUnity,
-                            onCheckedChange = { checked -> onUseUnstrippedLibUnityChanged(checked) }
-                        )
-                    },
-                    onClick = { onUseUnstrippedLibUnityChanged(!useUnstrippedLibUnity) }
-                )
-            }
-            item {
-                SettingListItem(
-                    title = stringResource(R.string.settings_disable_tiered_jit),
-                    summary = stringResource(R.string.settings_disable_tiered_jit_desc),
-                    icon = { Icon(Icons.Outlined.Memory, contentDescription = null) },
-                    trailing = {
-                        com.bepinex.android.ui.liquid.LiquidToggle(
-                            checked = disableTieredCompilation,
-                            onCheckedChange = { checked -> onDisableTieredCompilationChanged(checked) }
-                        )
-                    },
-                    onClick = { onDisableTieredCompilationChanged(!disableTieredCompilation) }
-                )
-            }
-
-            item { SettingsSectionHeader(stringResource(R.string.settings_section_maintenance)) }
-            if (Build.VERSION.SDK_INT > Build.VERSION_CODES.S) {
                 item {
                     SettingListItem(
-                        title = stringResource(R.string.settings_reset_toast_hooks),
-                        summary = stringResource(R.string.settings_reset_toast_hooks_desc),
-                        icon = { Icon(Icons.Outlined.Restore, contentDescription = null) },
-                        onClick = {
-                            scope.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    runCatching { ToastHookGuard.reset(context.noBackupFilesDir) }
+                        title = stringResource(R.string.settings_floating_mod_menu),
+                        summary = stringResource(R.string.settings_floating_mod_menu_desc),
+                        icon = { Icon(Icons.Outlined.Widgets, contentDescription = null) },
+                        checked = floatingModMenu,
+                        onClick = { onFloatingModMenuChanged(!floatingModMenu) }
+                    )
+                }
+                item {
+                    SettingListItem(
+                        title = stringResource(R.string.settings_unstripped_libunity),
+                        summary = stringResource(R.string.settings_unstripped_libunity_desc),
+                        icon = { Icon(Icons.Outlined.Code, contentDescription = null) },
+                        checked = useUnstrippedLibUnity,
+                        onClick = { onUseUnstrippedLibUnityChanged(!useUnstrippedLibUnity) }
+                    )
+                }
+                item {
+                    SettingListItem(
+                        last = true,
+                        title = stringResource(R.string.settings_disable_tiered_jit),
+                        summary = stringResource(R.string.settings_disable_tiered_jit_desc),
+                        icon = { Icon(Icons.Outlined.Memory, contentDescription = null) },
+                        checked = disableTieredCompilation,
+                        onClick = { onDisableTieredCompilationChanged(!disableTieredCompilation) }
+                    )
+                }
+
+                item { SettingsSectionHeader(stringResource(R.string.settings_section_maintenance)) }
+                if (Build.VERSION.SDK_INT > Build.VERSION_CODES.S) {
+                    item {
+                        SettingListItem(
+                            first = true,
+                            title = stringResource(R.string.settings_reset_toast_hooks),
+                            summary = stringResource(R.string.settings_reset_toast_hooks_desc),
+                            icon = { Icon(Icons.Outlined.Restore, contentDescription = null) },
+                            onClick = {
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching { ToastHookGuard.reset(context.noBackupFilesDir) }
+                                    }
+                                    snackbarHostState.showSnackbar(
+                                        if (result.isSuccess) completedMessage
+                                        else context.getString(R.string.settings_reset_toast_hooks_failed)
+                                    )
                                 }
-                                snackbarHostState.showSnackbar(
-                                    if (result.isSuccess) completedMessage
-                                    else context.getString(R.string.settings_reset_toast_hooks_failed)
-                                )
                             }
-                        }
+                        )
+                    }
+                }
+                item {
+                    MaintenanceItem(
+                        first = Build.VERSION.SDK_INT <= Build.VERSION_CODES.S,
+                        title = stringResource(R.string.settings_clear_bepinex),
+                        summary = stringResource(R.string.settings_clear_bepinex_desc),
+                        icon = Icons.Outlined.DeleteForever,
+                        onClick = { maintenanceAction = MaintenanceAction.CLEAR_BEPINEX }
                     )
                 }
-            }
-            item {
-                MaintenanceItem(
-                    title = stringResource(R.string.settings_clear_bepinex),
-                    summary = stringResource(R.string.settings_clear_bepinex_desc),
-                    icon = Icons.Outlined.DeleteForever,
-                    onClick = { maintenanceAction = MaintenanceAction.CLEAR_BEPINEX }
-                )
-            }
-            item {
-                MaintenanceItem(
-                    title = stringResource(R.string.settings_clear_dotnet),
-                    summary = stringResource(R.string.settings_clear_dotnet_desc),
-                    icon = Icons.Outlined.Delete,
-                    onClick = { maintenanceAction = MaintenanceAction.CLEAR_DOTNET }
-                )
-            }
-            item {
-                MaintenanceItem(
-                    title = stringResource(R.string.settings_clear_libunity),
-                    summary = stringResource(R.string.settings_clear_libunity_desc),
-                    icon = Icons.Outlined.Delete,
-                    onClick = { maintenanceAction = MaintenanceAction.CLEAR_LIBUNITY }
-                )
-            }
-            item {
-                SettingListItem(
-                    title = stringResource(R.string.settings_copy_resources),
-                    summary = stringResource(R.string.settings_copy_resources_desc),
-                    icon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
-                    onClick = { maintenanceAction = MaintenanceAction.COPY_RESOURCES }
-                )
-            }
+                item {
+                    MaintenanceItem(
+                        title = stringResource(R.string.settings_clear_dotnet),
+                        summary = stringResource(R.string.settings_clear_dotnet_desc),
+                        icon = Icons.Outlined.Delete,
+                        onClick = { maintenanceAction = MaintenanceAction.CLEAR_DOTNET }
+                    )
+                }
+                item {
+                    MaintenanceItem(
+                        title = stringResource(R.string.settings_clear_libunity),
+                        summary = stringResource(R.string.settings_clear_libunity_desc),
+                        icon = Icons.Outlined.Delete,
+                        onClick = { maintenanceAction = MaintenanceAction.CLEAR_LIBUNITY }
+                    )
+                }
+                item {
+                    SettingListItem(
+                        last = true,
+                        title = stringResource(R.string.settings_copy_resources),
+                        summary = stringResource(R.string.settings_copy_resources_desc),
+                        icon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+                        onClick = { maintenanceAction = MaintenanceAction.COPY_RESOURCES }
+                    )
+                }
 
-            item { SettingsSectionHeader(stringResource(R.string.settings_about)) }
-            item {
-                SettingListItem(
-                    title = stringResource(R.string.settings_onboarding),
-                    summary = stringResource(R.string.settings_onboarding_desc),
-                    icon = { Icon(Icons.Outlined.HelpOutline, contentDescription = null) },
-                    trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
-                    onClick = onReplayOnboarding
-                )
-            }
-            item {
-                SettingListItem(
-                    title = stringResource(R.string.settings_about),
-                    icon = { Icon(Icons.Outlined.Info, contentDescription = null) },
-                    trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) },
-                    onClick = onNavigateToAbout
-                )
+                item { SettingsSectionHeader(stringResource(R.string.settings_about)) }
+                item {
+                    SettingListItem(
+                        first = true,
+                        title = stringResource(R.string.settings_onboarding),
+                        summary = stringResource(R.string.settings_onboarding_desc),
+                        icon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null) },
+                        onClick = onReplayOnboarding
+                    )
+                }
+                item {
+                    SettingListItem(
+                        last = true,
+                        title = stringResource(R.string.settings_about),
+                        icon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                        onClick = onNavigateToAbout
+                    )
+                }
             }
         }
     }
@@ -489,15 +464,13 @@ private fun languageLabel(language: AppSettings.Language) = when (language) {
 
 @Composable
 private fun SettingsSectionHeader(text: String) {
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp)) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 12.dp, top = 20.dp, bottom = 8.dp).semantics { heading() }
+    )
 }
 
 @Composable
@@ -505,23 +478,49 @@ private fun SettingListItem(
     title: String,
     summary: String? = null,
     icon: @Composable () -> Unit,
-    trailing: (@Composable () -> Unit)? = null,
+    first: Boolean = false,
+    last: Boolean = false,
+    checked: Boolean? = null,
     onClick: () -> Unit
 ) {
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = summary?.let { { Text(it) } },
-
-        leadingContent = icon,
-
-        trailingContent = trailing,
-        colors = if (LocalLiquidGlass.current) {
-            ListItemDefaults.colors(containerColor = Color.Transparent)
-        } else {
-            ListItemDefaults.colors()
-        },
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
-    )
+    val top = if (first) 20.dp else 0.dp
+    val bottom = if (last) 20.dp else 0.dp
+    val interaction = if (checked != null) {
+        Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = { onClick() })
+    } else {
+        Modifier.clickable(role = Role.Button, onClick = onClick)
+    }
+    Surface(
+        shape = RoundedCornerShape(top, top, bottom, bottom),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column {
+            ListItem(
+                headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
+                supportingContent = summary?.let { { Text(it) } },
+                leadingContent = icon,
+                trailingContent = {
+                    if (checked != null) {
+                        // The row owns both the click target and the switch semantics.
+                        Switch(checked = checked, onCheckedChange = null)
+                    } else {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    }
+                },
+                colors = ListItemDefaults.colors(
+                    containerColor = Color.Transparent,
+                    leadingIconColor = MaterialTheme.colorScheme.primary
+                ),
+                modifier = Modifier.fillMaxWidth().then(interaction)
+            )
+            if (!last) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 56.dp, end = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f)
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -529,10 +528,12 @@ private fun MaintenanceItem(
     title: String,
     summary: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    first: Boolean = false,
     onClick: () -> Unit
 ) {
     SettingListItem(
         title = title,
+        first = first,
         summary = summary,
         icon = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
         onClick = onClick
@@ -552,15 +553,18 @@ private fun <T> SelectionDialog(
         title = { Text(title) },
         text = {
             Column(
-                modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()).selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 options.forEach { (value, label) ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onSelected(value) }.padding(vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                            .selectable(selected = value == selected, role = Role.RadioButton) { onSelected(value) }
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RadioButton(selected = value == selected, onClick = { onSelected(value) })
+                        RadioButton(selected = value == selected, onClick = null)
                         Spacer(Modifier.width(8.dp))
                         Text(label)
                     }

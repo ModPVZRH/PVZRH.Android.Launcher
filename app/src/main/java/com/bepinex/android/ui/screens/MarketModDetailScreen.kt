@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -41,10 +41,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.OpenInBrowser
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,7 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -430,7 +429,8 @@ fun MarketModDetailScreen(
                 } else null
                 SelectionContainer {
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(padding).navigationBarsPadding()
+                        modifier = Modifier.fillMaxSize().padding(padding)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
                             .padding(horizontal = 16.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 32.dp)
                     ) {
@@ -687,9 +687,7 @@ private fun MarketDetailHeroCard(
     onInstall: (String) -> Unit
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(MarketCardShape),
+        modifier = Modifier.fillMaxWidth(),
         shape = MarketCardShape,
         colors = marketCardColors(),
         elevation = marketCardElevation()
@@ -698,33 +696,22 @@ private fun MarketDetailHeroCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ModIcon(
                     url = item.iconUrl,
-                    name = item.localizedName(preferChinese),
                     modifier = Modifier.size(64.dp)
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = item.localizedName(preferChinese),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        MarketTagChip(item)
-                    }
                     Text(
-                        text = item.displayAuthor.ifBlank {
-                            stringResource(R.string.market_unknown_author)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
+                        text = item.localizedName(preferChinese),
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val author = item.displayAuthor.ifBlank { stringResource(R.string.market_unknown_author) }
+                    Text(
+                        text = if (item.categoryName.isBlank()) author else "$author · ${item.categoryName}",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (item.supportedVersions.isNotBlank()) {
@@ -735,57 +722,13 @@ private fun MarketDetailHeroCard(
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
-                    if (item.categoryName.isNotBlank() || item.tags.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (item.categoryName.isNotBlank()) {
-                                Text(
-                                    text = item.categoryName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (item.tags.isNotEmpty()) {
-                                MarketApiTagRow(tags = item.tags)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(
-                                R.string.market_downloads_count,
-                                formatDownloadCount(item.downloadCount)
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Icon(
-                            imageVector = Icons.Filled.Sync,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = relativeTimeLabel(item.timestamp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Spacer(Modifier.height(6.dp))
+                    MarketTags(item)
+                    Spacer(Modifier.height(6.dp))
+                    MarketStats(
+                        downloads = stringResource(R.string.market_downloads_count, formatDownloadCount(item.downloadCount)),
+                        updated = relativeTimeLabel(item.timestamp)
+                    )
                 }
             }
 
@@ -820,6 +763,7 @@ private fun MarketDetailHeroCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MarketDetailTabBar(
     tabs: List<MarketDetailTab>,
@@ -828,7 +772,7 @@ private fun MarketDetailTabBar(
 ) {
     val selectedIndex = tabs.indexOf(selected).coerceAtLeast(0)
     val tabShape = RoundedCornerShape(12.dp)
-    TabRow(
+    PrimaryTabRow(
         selectedTabIndex = selectedIndex,
         modifier = Modifier
             .clip(tabShape)
@@ -862,8 +806,8 @@ private fun MarketDescriptionBlock(document: MarkdownDocument?, index: Int, coun
     val bottom = if (index == count - 1) 18.dp else 0.dp
     val shape = RoundedCornerShape(top, top, bottom, bottom)
     Box(
-        Modifier.fillMaxWidth().glassSurface(shape)
-            .background(glassContainerColor(MaterialTheme.colorScheme.surface), shape)
+        Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow, shape)
             .padding(
                 start = 16.dp, end = 16.dp,
                 top = if (index == 0) 16.dp else 0.dp,
@@ -887,9 +831,7 @@ private fun MarketMetadata(item: MarketMod, onOpenVideo: () -> Unit) {
     Spacer(Modifier.height(12.dp))
 
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(MarketCardShape),
+        modifier = Modifier.fillMaxWidth(),
         shape = MarketCardShape,
         colors = marketCardColors(),
         elevation = marketCardElevation()
@@ -959,9 +901,7 @@ private fun MarketDownloadTab(
         cloudUrl.isNotBlank()
 
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(MarketCardShape),
+        modifier = Modifier.fillMaxWidth(),
         shape = MarketCardShape,
         colors = marketCardColors(),
         elevation = marketCardElevation()
@@ -1097,9 +1037,7 @@ private fun MarketSourceTab(
     onOpenUrl: (String) -> Unit
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(MarketCardShape),
+        modifier = Modifier.fillMaxWidth(),
         shape = MarketCardShape,
         colors = marketCardColors(),
         elevation = marketCardElevation()
@@ -1365,7 +1303,7 @@ private fun MarketDirectImportDialog(
                                     )
                                 }
                                 Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     contentDescription = stringResource(R.string.market_direct_import_existing),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
