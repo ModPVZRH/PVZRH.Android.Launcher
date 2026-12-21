@@ -33,7 +33,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import com.bepinex.android.log.BepInExLogReader
 import com.bepinex.android.modpack.RuntimeLease
 import com.bepinex.android.settings.AppSettings
 import com.bepinex.android.ui.navigation.BepInExNavHost
@@ -415,7 +414,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        BepInExLogReader.stopWatching()
         scope.cancel()
         super.onDestroy()
     }
@@ -1189,7 +1187,6 @@ class MainActivity : ComponentActivity() {
                     )
                 } else if (storagePermissionGranted) {
                     BepInExNavHost(
-                    scope = scope,
                     detectedGames = detectedGames,
                     selectedGame = selectedGame,
                     isScanning = isScanning,
@@ -1219,6 +1216,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onAnimationDisabledChanged = { disabled ->
                         animationDisabled = disabled
+                        AppSettings.setAnimationDisabled(this@MainActivity, disabled)
                     },
                     onClearBepInEx = { onClearBepInEx(it) },
                     onClearDotnet = { onClearDotnet(it) },

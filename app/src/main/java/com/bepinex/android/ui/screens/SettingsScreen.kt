@@ -69,7 +69,6 @@ import com.bepinex.android.ui.theme.LocalLiquidGlass
 import com.bepinex.android.ui.theme.glassContainerColor
 import com.bepinex.android.ui.theme.glassSurface
 import com.bepinex.android.ui.theme.glassTopBarColors
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class MaintenanceAction {
@@ -112,8 +111,6 @@ fun SettingsScreen(
 ) {
     var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
-    var showAnimationRestartDialog by remember { mutableStateOf(false) }
-    var pendingAnimationValue by remember { mutableStateOf(false) }
     var maintenanceAction by remember { mutableStateOf<MaintenanceAction?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -219,16 +216,10 @@ fun SettingsScreen(
                     trailing = {
                         com.bepinex.android.ui.liquid.LiquidToggle(
                             checked = animationDisabled,
-                            onCheckedChange = { checked ->
-                                pendingAnimationValue = checked
-                                showAnimationRestartDialog = true
-                            }
+                            onCheckedChange = onAnimationDisabledChanged
                         )
                     },
-                    onClick = {
-                        pendingAnimationValue = !animationDisabled
-                        showAnimationRestartDialog = true
-                    }
+                    onClick = { onAnimationDisabledChanged(!animationDisabled) }
                 )
             }
 
@@ -393,31 +384,6 @@ fun SettingsScreen(
             onSelected = {
                 onLanguageChanged(it)
                 showLanguageDialog = false
-            }
-        )
-    }
-
-    if (showAnimationRestartDialog) {
-        GlassAlertDialog(
-            onDismissRequest = { showAnimationRestartDialog = false },
-            title = { Text(stringResource(R.string.animation_restart_title)) },
-            text = { Text(stringResource(R.string.animation_restart_message)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showAnimationRestartDialog = false
-                    onAnimationDisabledChanged(pendingAnimationValue)
-                    scope.launch {
-                        delay(300)
-                        android.os.Process.killProcess(android.os.Process.myPid())
-                    }
-                }) {
-                    Text(stringResource(R.string.animation_restart_now))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAnimationRestartDialog = false }) {
-                    Text(stringResource(R.string.confirm_cancel))
-                }
             }
         )
     }

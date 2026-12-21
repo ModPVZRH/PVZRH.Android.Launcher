@@ -40,7 +40,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -51,7 +53,6 @@ import androidx.navigation.navArgument
 import com.bepinex.android.BepInExPaths
 import com.bepinex.android.GameDetector
 import com.bepinex.android.R
-import com.bepinex.android.log.BepInExLogReader
 import com.bepinex.android.modpack.ModpackExportProgress
 import com.bepinex.android.modpack.ModpackManager
 import com.bepinex.android.modpack.RuntimeCoordinator
@@ -74,7 +75,6 @@ import com.bepinex.android.ui.onboarding.CoachMarkTargets
 import com.bepinex.android.ui.onboarding.LocalCoachMarkTargets
 import com.bepinex.android.ui.screens.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -134,6 +134,26 @@ private fun NavHostController.safePopBackStack(): Boolean {
     return if (currentState == Lifecycle.State.RESUMED) popBackStack() else false
 }
 
+/** A tap during the enter transition belongs to this destination, never its parent. */
+@Composable
+private fun NavHostController.rememberDetailBack(entry: NavBackStackEntry): () -> Unit {
+    val scope = rememberCoroutineScope()
+    return remember(this, entry) {
+        var pending: Job? = null
+        val back: () -> Unit = {
+            if (currentBackStackEntry === entry && pending?.isActive != true) {
+                pending = scope.launch {
+                    val state = entry.lifecycle.currentStateFlow.first {
+                        it == Lifecycle.State.RESUMED || it == Lifecycle.State.DESTROYED
+                    }
+                    if (state == Lifecycle.State.RESUMED && currentBackStackEntry === entry) popBackStack()
+                }
+            }
+        }
+        back
+    }
+}
+
 private data class VersionMismatchPrompt(
     val message: String,
     val onContinue: () -> Unit
@@ -150,7 +170,6 @@ private data class OverwritePrompt(
  */
 @Composable
 fun BepInExNavHost(
-    scope: CoroutineScope,
     // Game state
     detectedGames: List<GameDetector.DetectedGame>,
     selectedGame: GameDetector.DetectedGame?,
@@ -456,21 +475,6 @@ fun BepInExNavHost(
         }
     }
 
-    // Start watching BepInEx log when game or active modpack changes
-    LaunchedEffect(selectedGame?.packageName, activeModpackName) {
-        selectedGame?.let { game ->
-            val active = AppSettings.getActiveModpack(context, game.packageName)
-            val logFile = if (active.isNullOrEmpty()) {
-                BepInExPaths.getLogFile(game.packageName)
-            } else {
-                BepInExPaths.getModpackLogFile(game.packageName, active)
-            }
-            // If active modpack log doesn't exist yet, fall back to active runtime log
-            val targetLog = if (logFile.exists()) logFile else BepInExPaths.getLogFile(game.packageName)
-            BepInExLogReader.startWatchingFile(targetLog, scope)
-        }
-    }
-
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
@@ -488,47 +492,62 @@ fun BepInExNavHost(
         animationSpec = if (animationDisabled) snap() else spring(),
         label = "phoneBottomBar"
     )
-    val animatedBottomBarPadding = with(density) {
-        (bottomBarHeightPx * bottomBarFraction).toDp()
+    // Only the bar moves. Its animation must not resize both destinations on every frame.
+    var railWidthPx by remember { mutableIntStateOf(0) }
+    val mainPageModifier = Modifier.fillMaxSize().padding(
+        start = if (isTablet) with(density) { railWidthPx.toDp() } else 0.dp,
+        bottom = if (isTablet) 0.dp else with(density) { bottomBarHeightPx.toDp() }
+    )
+    var trackCoachMarks by remember {
+        mutableStateOf(!AppSettings.isCoachMarksShown(context) || !AppSettings.isModpackCoachMarksShown(context))
     }
     val coachTargets = remember { CoachMarkTargets() }
     var showCoachMarks by remember { mutableStateOf(false) }
     var showModpackCoachMarks by remember { mutableStateOf(false) }
 
-    LaunchedEffect(selectedGame?.packageName, currentRoute, pagerState.currentPage, coachTargets.launchRect) {
-        if (showCoachMarks) return@LaunchedEffect
-        showCoachMarks = AppSettings.isOnboardingCompleted(context) &&
-            !AppSettings.isCoachMarksShown(context) &&
-            selectedGame != null &&
-            currentRoute == NavRoutes.MAIN &&
-            pagerState.currentPage == 0 &&
-            coachTargets.launchRect != null
+    if (trackCoachMarks) {
+        LaunchedEffect(selectedGame?.packageName, currentRoute, pagerState.currentPage, coachTargets.launchRect) {
+            if (showCoachMarks) return@LaunchedEffect
+            showCoachMarks = AppSettings.isOnboardingCompleted(context) &&
+                !AppSettings.isCoachMarksShown(context) &&
+                selectedGame != null &&
+                currentRoute == NavRoutes.MAIN &&
+                pagerState.currentPage == 0 &&
+                coachTargets.launchRect != null
+        }
+
+        LaunchedEffect(
+            selectedGame?.packageName,
+            currentRoute,
+            pagerState.settledPage,
+            coachTargets.actionsFabRect,
+            showCoachMarks
+        ) {
+            if (showModpackCoachMarks) return@LaunchedEffect
+            showModpackCoachMarks = AppSettings.isOnboardingCompleted(context) &&
+                !AppSettings.isModpackCoachMarksShown(context) &&
+                selectedGame != null &&
+                currentRoute == NavRoutes.MAIN &&
+                pagerState.settledPage == 1 &&
+                !showCoachMarks &&
+                coachTargets.actionsFabRect != null
+        }
     }
 
-    LaunchedEffect(
-        selectedGame?.packageName,
-        currentRoute,
-        pagerState.settledPage,
-        coachTargets.actionsFabRect,
-        showCoachMarks
-    ) {
-        if (showModpackCoachMarks) return@LaunchedEffect
-        showModpackCoachMarks = AppSettings.isOnboardingCompleted(context) &&
-            !AppSettings.isModpackCoachMarksShown(context) &&
-            selectedGame != null &&
-            currentRoute == NavRoutes.MAIN &&
-            pagerState.settledPage == 1 &&
-            !showCoachMarks &&
-            coachTargets.actionsFabRect != null
-    }
-
-    CompositionLocalProvider(LocalCoachMarkTargets provides coachTargets) {
+    CompositionLocalProvider(LocalCoachMarkTargets provides coachTargets.takeIf { trackCoachMarks }) {
     Box(modifier = Modifier.fillMaxSize()) {
+    var pageChange by remember { mutableStateOf<Job?>(null) }
     fun openMainPage(index: Int) {
         if ((index == 1 || index == 3) && selectedGame == null) return
-        if (pagerState.currentPage == index) return
-        composeScope.launch {
-            if (animationDisabled) pagerState.scrollToPage(index) else pagerState.animateScrollToPage(index)
+        if (currentRoute != NavRoutes.MAIN) return
+        if (pagerState.currentPage == index && !pagerState.isScrollInProgress && pageChange?.isActive != true) return
+        pageChange?.cancel()
+        pageChange = composeScope.launch {
+            if (animationDisabled || abs(pagerState.currentPage - index) > 1) {
+                pagerState.scrollToPage(index)
+            } else {
+                pagerState.animateScrollToPage(index)
+            }
         }
     }
     val glassBackdrop = LocalBackdrop.current
@@ -540,8 +559,7 @@ fun BepInExNavHost(
         NavHost(
             navController = navController,
             startDestination = NavRoutes.MAIN,
-            modifier = if (isTablet) Modifier.fillMaxSize()
-                else Modifier.padding(bottom = animatedBottomBarPadding),
+            modifier = Modifier.fillMaxSize(),
             enterTransition = {
                 if (animationDisabled) EnterTransition.None
                 else slideInHorizontally(
@@ -816,15 +834,12 @@ fun BepInExNavHost(
                                 var dynamicColor by remember {
                                     mutableStateOf(AppSettings.isDynamicColorEnabled(settingsContext))
                                 }
-                                var animationDisabledSetting by remember {
-                                    mutableStateOf(AppSettings.isAnimationDisabled(settingsContext))
-                                }
                                 SettingsScreen(
                                     themeMode = themeMode,
                                     language = language,
                                     dynamicColor = dynamicColor,
                                     liquidGlass = liquidGlass,
-                                    animationDisabled = animationDisabledSetting,
+                                    animationDisabled = animationDisabled,
                                     floatingLogInGame = floatingLogInGame,
                                     floatingModMenu = floatingModMenu,
                                     useUnstrippedLibUnity = useUnstrippedLibUnity,
@@ -838,10 +853,7 @@ fun BepInExNavHost(
                                         onDynamicColorChanged(enabled)
                                     },
                                     onLiquidGlassChanged = onLiquidGlassChanged,
-                                    onAnimationDisabledChanged = { disabled ->
-                                        AppSettings.setAnimationDisabled(settingsContext, disabled)
-                                        animationDisabledSetting = disabled
-                                    },
+                                    onAnimationDisabledChanged = onAnimationDisabledChanged,
                                     onFloatingLogInGameChanged = { enabled ->
                                         AppSettings.setFloatingLogInGameEnabled(settingsContext, enabled)
                                         floatingLogInGame = enabled
@@ -873,15 +885,15 @@ fun BepInExNavHost(
                     if (isTablet) {
                         androidx.compose.foundation.pager.VerticalPager(
                             state = pagerState,
-                            modifier = Modifier.fillMaxSize(),
-                            beyondViewportPageCount = 2,
+                            modifier = mainPageModifier,
+                            beyondViewportPageCount = 0,
                             userScrollEnabled = false
                         ) { page -> MainPage(page) }
                     } else {
                         androidx.compose.foundation.pager.HorizontalPager(
                             state = pagerState,
-                            modifier = Modifier.fillMaxSize(),
-                            beyondViewportPageCount = 2
+                            modifier = mainPageModifier,
+                            beyondViewportPageCount = 0
                         ) { page -> MainPage(page) }
                     }
                 }
@@ -957,7 +969,7 @@ fun BepInExNavHost(
                         isLoading = loading || updating,
                         loadFailed = loadFailed,
                         onRetry = { modpackRefreshKey++ },
-                        onNavigateBack = { navController.safePopBackStack() },
+                        onNavigateBack = navController.rememberDetailBack(backStackEntry),
                         onAddMod = { addModTrigger = modpackName },
                         onDeleteMod = { mod ->
                             updateDetails { modpackManager.removeMod(mod.file) }
@@ -1186,7 +1198,7 @@ fun BepInExNavHost(
                     val modId = backStackEntry.arguments?.getString("modId") ?: return@composable
                     MarketModDetailScreen(
                         modId = modId,
-                        onBack = { navController.safePopBackStack() },
+                        onBack = navController.rememberDetailBack(backStackEntry),
                         gameVersion = selectedGame?.versionName.orEmpty(),
                         packageName = selectedGame?.packageName.orEmpty(),
                         gameLabel = selectedGame?.label.orEmpty(),
@@ -1312,8 +1324,9 @@ fun BepInExNavHost(
                 }
         } // navContent
 
+        navContent()
         if (isTablet && showBottomBar) {
-            Row(modifier = Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxHeight().onSizeChanged { railWidthPx = it.width }) {
                 if (glassBackdrop != null) {
                     LiquidSideTabs(
                         selectedTabIndex = { pagerState.currentPage },
@@ -1333,7 +1346,7 @@ fun BepInExNavHost(
                         }
                         LiquidSideTab(
                             onClick = { openMainPage(1) },
-                            modifier = Modifier.onGloballyPositioned { coachTargets.updateModpacks(it) }
+                            modifier = Modifier.onGloballyPositioned { if (trackCoachMarks) coachTargets.updateModpacks(it) }
                         ) {
                             Icon(Icons.Filled.FolderZip, stringResource(R.string.nav_modpacks))
                             Text(stringResource(R.string.nav_modpacks), style = MaterialTheme.typography.labelSmall)
@@ -1356,40 +1369,34 @@ fun BepInExNavHost(
                 ) {
                     NavigationRailItem(
                         selected = pagerState.currentPage == 0,
-                        onClick = { composeScope.launch { if (animationDisabled) pagerState.scrollToPage(0) else pagerState.animateScrollToPage(0) } },
+                        onClick = { openMainPage(0) },
                         icon = { Icon(Icons.Filled.SportsEsports, stringResource(R.string.nav_games)) },
                         label = { Text(stringResource(R.string.nav_games)) }
                     )
                     NavigationRailItem(
                         selected = pagerState.currentPage == 1,
-                        onClick = { composeScope.launch { if (animationDisabled) pagerState.scrollToPage(1) else pagerState.animateScrollToPage(1) } },
+                        onClick = { openMainPage(1) },
                         enabled = selectedGame != null,
                         icon = { Icon(Icons.Filled.FolderZip, stringResource(R.string.nav_modpacks)) },
                         label = { Text(stringResource(R.string.nav_modpacks)) },
-                        modifier = Modifier.onGloballyPositioned { coachTargets.updateModpacks(it) }
+                        modifier = Modifier.onGloballyPositioned { if (trackCoachMarks) coachTargets.updateModpacks(it) }
                     )
                     NavigationRailItem(
                         selected = pagerState.currentPage == 2,
-                        onClick = { composeScope.launch { if (animationDisabled) pagerState.scrollToPage(2) else pagerState.animateScrollToPage(2) } },
+                        onClick = { openMainPage(2) },
                         icon = { Icon(Icons.Filled.Storefront, stringResource(R.string.nav_market)) },
                         label = { Text(stringResource(R.string.nav_market)) }
                     )
                     NavigationRailItem(
                         selected = pagerState.currentPage == 3,
-                        onClick = { composeScope.launch { if (animationDisabled) pagerState.scrollToPage(3) else pagerState.animateScrollToPage(3) } },
+                        onClick = { openMainPage(3) },
                         enabled = selectedGame != null,
                         icon = { Icon(Icons.Filled.Settings, stringResource(R.string.nav_settings)) },
                         label = { Text(stringResource(R.string.nav_settings)) }
                     )
                 }
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    navContent()
-                }
             }
-        } else {
-            navContent()
         }
-
     }
     if (!isTablet && glassBackdrop != null) {
         LiquidBottomTabs(
@@ -1415,7 +1422,7 @@ fun BepInExNavHost(
             }
             LiquidBottomTab(
                 onClick = { openMainPage(1) },
-                modifier = Modifier.onGloballyPositioned { coachTargets.updateModpacks(it) }
+                modifier = Modifier.onGloballyPositioned { if (trackCoachMarks) coachTargets.updateModpacks(it) }
             ) {
                 Icon(Icons.Filled.FolderZip, stringResource(R.string.nav_modpacks))
                 Text(stringResource(R.string.nav_modpacks), style = MaterialTheme.typography.labelSmall)
@@ -1446,55 +1453,27 @@ fun BepInExNavHost(
         ) {
             NavigationBarItem(
                 selected = pagerState.currentPage == 0,
-                onClick = {
-                    if (pagerState.currentPage != 0) {
-                        composeScope.launch {
-                            if (animationDisabled) pagerState.scrollToPage(0)
-                            else pagerState.animateScrollToPage(0)
-                        }
-                    }
-                },
+                onClick = { openMainPage(0) },
                 icon = { Icon(Icons.Filled.SportsEsports, stringResource(R.string.nav_games)) },
                 label = { Text(stringResource(R.string.nav_games)) }
             )
             NavigationBarItem(
                 selected = pagerState.currentPage == 1,
-                onClick = {
-                    if (selectedGame != null && pagerState.currentPage != 1) {
-                        composeScope.launch {
-                            if (animationDisabled) pagerState.scrollToPage(1)
-                            else pagerState.animateScrollToPage(1)
-                        }
-                    }
-                },
+                onClick = { openMainPage(1) },
                 enabled = selectedGame != null,
                 icon = { Icon(Icons.Filled.FolderZip, stringResource(R.string.nav_modpacks)) },
                 label = { Text(stringResource(R.string.nav_modpacks)) },
-                modifier = Modifier.onGloballyPositioned { coachTargets.updateModpacks(it) }
+                modifier = Modifier.onGloballyPositioned { if (trackCoachMarks) coachTargets.updateModpacks(it) }
             )
             NavigationBarItem(
                 selected = pagerState.currentPage == 2,
-                onClick = {
-                    if (pagerState.currentPage != 2) {
-                        composeScope.launch {
-                            if (animationDisabled) pagerState.scrollToPage(2)
-                            else pagerState.animateScrollToPage(2)
-                        }
-                    }
-                },
+                onClick = { openMainPage(2) },
                 icon = { Icon(Icons.Filled.Storefront, stringResource(R.string.nav_market)) },
                 label = { Text(stringResource(R.string.nav_market)) }
             )
             NavigationBarItem(
                 selected = pagerState.currentPage == 3,
-                onClick = {
-                    if (selectedGame != null && pagerState.currentPage != 3) {
-                        composeScope.launch {
-                            if (animationDisabled) pagerState.scrollToPage(3)
-                            else pagerState.animateScrollToPage(3)
-                        }
-                    }
-                },
+                onClick = { openMainPage(3) },
                 enabled = selectedGame != null,
                 icon = { Icon(Icons.Filled.Settings, stringResource(R.string.nav_settings)) },
                 label = { Text(stringResource(R.string.nav_settings)) }
@@ -1529,13 +1508,15 @@ fun BepInExNavHost(
             onSkip = {
                 AppSettings.setCoachMarksShown(context, true)
                 AppSettings.setModpackCoachMarksShown(context, true)
+                trackCoachMarks = false
                 showCoachMarks = false
                 showModpackCoachMarks = false
             },
             onFinished = {
                 AppSettings.setCoachMarksShown(context, true)
                 showCoachMarks = false
-                if (!AppSettings.isModpackCoachMarksShown(context)) {
+                trackCoachMarks = !AppSettings.isModpackCoachMarksShown(context)
+                if (trackCoachMarks) {
                     composeScope.launch {
                         if (animationDisabled) pagerState.scrollToPage(1)
                         else pagerState.animateScrollToPage(1)
@@ -1566,6 +1547,7 @@ fun BepInExNavHost(
             ),
             onFinished = {
                 AppSettings.setModpackCoachMarksShown(context, true)
+                trackCoachMarks = false
                 showModpackCoachMarks = false
             }
         )
