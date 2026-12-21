@@ -7,7 +7,8 @@
 class StartupTiming {
     const char *stage;
     long long start;
-    bool finished = false;
+    long long duration = -1;
+    bool success = false;
     static long long now() {
         timespec ts{};
         clock_gettime(CLOCK_BOOTTIME, &ts);
@@ -18,11 +19,16 @@ public:
         ATrace_beginSection(stage);
     }
     void finish(bool ok = true) {
-        if (finished) return;
-        finished = true;
+        if (duration >= 0) return;
+        duration = now() - start;
+        success = ok;
         ATrace_endSection();
-        __android_log_print(ANDROID_LOG_INFO, "LauncherTiming", "%s %lld %lld %s",
-                            stage, start, now() - start, ok ? "ok" : "failed");
     }
-    ~StartupTiming() { finish(false); }
+    // Keep the original end time but emit after the enclosing startup routine.
+    // Unity can temporarily suppress logcat while CoreCLR is initializing.
+    ~StartupTiming() {
+        finish(false);
+        __android_log_print(ANDROID_LOG_INFO, "LauncherTiming", "%s %lld %lld %s",
+                            stage, start, duration, success ? "ok" : "failed");
+    }
 };

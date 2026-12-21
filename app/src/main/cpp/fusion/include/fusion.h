@@ -17,6 +17,7 @@ struct FusionConfig {
     std::string dotnetDir;
     std::string unityDataDir;
     std::string unityVersion;
+    std::string gameStamp;
     bool useOriginalLibUnity = false;
     bool disableTieredCompilation = false;
 };

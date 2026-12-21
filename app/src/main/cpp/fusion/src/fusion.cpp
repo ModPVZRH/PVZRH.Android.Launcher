@@ -18,6 +18,9 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 
+void begin_library_cache(const std::string &gameStamp);
+void commit_library_cache();
+
 // Global config instance
 
 FusionConfig g_config;
@@ -95,6 +98,7 @@ static bool parse_fusion_config(const char *text, FusionConfig *out)
         else if (key == "bepInExDirectory") out->bepInExDir = value;
         else if (key == "dotnetDirectory") out->dotnetDir = value;
         else if (key == "unityDataDirectory") out->unityDataDir = value;
+        else if (key == "gameStamp") out->gameStamp = value;
         else if (key == "unityVersion") out->unityVersion = value;
         else if (key == "useOriginalLibUnity") out->useOriginalLibUnity = (value == "true");
         else if (key == "disableTieredCompilation") out->disableTieredCompilation = (value == "true");
@@ -131,9 +135,10 @@ static bool stage_fusion_config(const FusionConfig &config)
 
     /* Patch libil2cpp.so with 1MB code cave — bypasses Android 14+ W^X restrictions. */
     std::string patchedIl2CppPath = config.appDataDir + "/libil2cpp.so";
-    LOGI("Patching il2cpp: %s -> %s (1MB pool)", gameIl2cppPath.c_str(), patchedIl2CppPath.c_str());
+    LOGI("Preparing il2cpp: %s -> %s (1MB pool)", gameIl2cppPath.c_str(), patchedIl2CppPath.c_str());
 
     StartupTiming prepare("il2cpp");
+    begin_library_cache(config.gameStamp);
     void *poolHandle = allocate_setup_injected_noload(
         gameIl2cppPath.c_str(),
         patchedIl2CppPath.c_str(),
@@ -147,7 +152,7 @@ static bool stage_fusion_config(const FusionConfig &config)
         return false;
     } else {
         il2cppPath = patchedIl2CppPath;
-        LOGI("Patched il2cpp ELF written (load deferred until after libunity)");
+        LOGI("Patched il2cpp ELF ready (load deferred until after libunity)");
     }
 
     LOGI("  unityPath:  %s", unityPath.c_str());
@@ -260,7 +265,7 @@ bool fusion_bootstrap_from_libmain(JNIEnv *env)
         LOGE("il2cpp_initialize failed");
         return false;
     }
-    allocate_bind_loaded(il2cpp_get_handle());
+    if (!allocate_bind_loaded(il2cpp_get_handle())) return false;
 
     /* 3. Initialize SafeHook with injected code cave allocator */
     void *il2cppHandle = il2cpp_get_handle();
@@ -279,7 +284,8 @@ bool fusion_bootstrap_from_libmain(JNIEnv *env)
         return false;
     }
 
-    LOGI("Fusion bootstrap complete 鈥?waiting for il2cpp_init...");
+    commit_library_cache();
+    LOGI("Fusion bootstrap complete, waiting for il2cpp_init...");
     return true;
 }
 
