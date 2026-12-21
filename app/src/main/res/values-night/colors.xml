@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bootstrap_sky">#14382D</color>
+    <color name="bootstrap_surface">#101614</color>
+    <color name="bootstrap_ink">#EEF5F1</color>
+    <color name="bootstrap_secondary">#B6C9C1</color>
+    <color name="bootstrap_accent">#70DEB8</color>
+    <color name="bootstrap_track">#314B41</color>
+</resources>

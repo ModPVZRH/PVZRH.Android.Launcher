@@ -7,15 +7,15 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Looper
 import android.os.LocaleList
-import java.util.Locale
-import android.widget.ProgressBar
-import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.StringRes
+import androidx.core.view.WindowCompat
 import com.bepinex.android.fusion.*
 import com.bepinex.android.log.GameLogcatCapture
 import com.bepinex.android.modpack.RuntimeCoordinator
@@ -24,10 +24,12 @@ import com.bepinex.android.modpack.DirectoryTransaction
 import com.bepinex.android.modpack.ModpackRuntimeStore
 import com.bepinex.android.GameDiagnosticSession.measure
 import com.bepinex.android.settings.AppSettings
+import com.bepinex.android.ui.BootstrapView
 import top.canyie.pine.Pine
 import top.canyie.pine.callback.MethodHook
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
 
@@ -69,41 +71,65 @@ class BootstrapActivity : Activity() {
 
     private var preparedConfig: FusionConfig? = null
 
-    private var tvStep: TextView? = null
-    private var tvDetail: TextView? = null
-    private var progressBar: ProgressBar? = null
+    private lateinit var loading: BootstrapView
+    private var gameIcon: Drawable? = null
+    private var screenConfiguration = Configuration()
+    private var progress = BootstrapProgress(R.string.bootstrap_status_preparing, 0)
 
-    private fun updateProgress(step: String, detail: String = "", percent: Int = -1) {
-        BepInExLog.i("Bootstrap stage [$percent%]: $step $detail")
+    private fun updateProgress(@StringRes step: Int, percent: Int, detail: String = "") {
+        val label = getString(step)
+        BepInExLog.i("Bootstrap stage [$percent%]: $label $detail")
         runOnUiThread {
-            tvStep?.text = step
-            tvDetail?.text = detail
-            if (percent >= 0) progressBar?.progress = percent
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            progress = BootstrapProgress(step, percent, detail)
+            loading.showProgress(label, detail, percent)
         }
     }
 
     override fun attachBaseContext(newBase: Context?) {
         val ctx = newBase ?: return super.attachBaseContext(newBase)
         val lang = AppSettings.getLanguage(ctx)
-        if (lang == AppSettings.Language.SYSTEM) return super.attachBaseContext(newBase)
-        val locale = Locale.forLanguageTag(lang.key)
-        val config = Configuration(ctx.resources.configuration)
-        config.setLocales(LocaleList(locale))
+        val theme = AppSettings.getThemeMode(ctx)
+        if (lang == AppSettings.Language.SYSTEM && theme == AppSettings.ThemeMode.SYSTEM) {
+            return super.attachBaseContext(ctx)
+        }
+        val config = Configuration()
+        if (lang != AppSettings.Language.SYSTEM) config.setLocales(LocaleList(Locale.forLanguageTag(lang.key)))
+        config.uiMode = when (theme) {
+            AppSettings.ThemeMode.DARK -> Configuration.UI_MODE_NIGHT_YES
+            AppSettings.ThemeMode.LIGHT -> Configuration.UI_MODE_NIGHT_NO
+            AppSettings.ThemeMode.SYSTEM -> Configuration.UI_MODE_NIGHT_UNDEFINED
+        }
         super.attachBaseContext(ctx.createConfigurationContext(config))
     }
 
-    // Lifecycle
+    private fun showLoadingScreen() {
+        screenConfiguration = Configuration(resources.configuration)
+        val dark = screenConfiguration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        setContentView(R.layout.activity_bootstrap)
+        loading = findViewById(R.id.bootstrap)
+        WindowCompat.getInsetsController(window, loading).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+        loading.setGameIcon(gameIcon)
+        loading.setModpack(intent.getStringExtra(EXTRA_ACTIVE_MODPACK))
+        loading.showProgress(getString(progress.step), progress.detail, progress.percent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Only replace the themed views. The running game bootstrap must never be restarted.
+        val changed = screenConfiguration.diff(resources.configuration)
+        if (changed and (ActivityInfo.CONFIG_UI_MODE or ActivityInfo.CONFIG_FONT_SCALE) != 0) showLoadingScreen()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_bootstrap)
-
-        tvStep = findViewById(R.id.tvStep)
-        tvDetail = findViewById(R.id.tvDetail)
-        progressBar = findViewById(R.id.progressBar)
+        showLoadingScreen()
 
         val targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE)
-        tvDetail?.text = targetPackage
         if (targetPackage == null || targetPackage !in GameDetector.SUPPORTED_PACKAGES) {
             failAndFinish("No target package specified!")
             return
@@ -135,15 +161,16 @@ class BootstrapActivity : Activity() {
         lease = RuntimeLease.acquire(BepInExPaths.getGameRootDir(packageName))
 
         // 1. Resolve game launcher
-        updateProgress(getString(R.string.bootstrap_status_preparing), "", 5)
+        updateProgress(R.string.bootstrap_status_preparing, 5)
         val launcher = ComponentName(targetPackage, GameDetector.PVZ_LAUNCHER_ACTIVITY)
-        packageManager.getActivityInfo(launcher, 0)
+        val launcherInfo = packageManager.getActivityInfo(launcher, 0)
+        loadGameIcon(launcherInfo)
 
         BepInExLog.i("Game launcher: ${launcher.className}")
         val targetOrientation = resolveTargetOrientation(launcher)
 
         // 2. Create game context (with DEX access)
-        updateProgress(getString(R.string.bootstrap_status_preparing), "", 10)
+        updateProgress(R.string.bootstrap_status_preparing, 10)
         val gameContext: Context = try {
             createPackageContext(targetPackage,
                 Context.CONTEXT_IGNORE_SECURITY or Context.CONTEXT_INCLUDE_CODE)
@@ -163,11 +190,11 @@ class BootstrapActivity : Activity() {
         GameDiagnosticSession.checkpoint()
         measure("pine") { installBaseHooks(gameContext, targetPackage) }
         val launcherClassName = launcher.className
-        updateProgress(getString(R.string.bootstrap_status_installing_hooks), "", 85)
+        updateProgress(R.string.bootstrap_status_installing_hooks, 85)
         installLauncherOnCreateHook(gameContext.classLoader, launcherClassName)
 
         // Start the registered stub via InstrumentationHooks
-        updateProgress(getString(R.string.bootstrap_status_launching), "", 95)
+        updateProgress(R.string.bootstrap_status_launching, 95)
         try {
             ensureLaunchDisplay()
             val launcherClass = gameContext.classLoader.loadClass(launcherClassName)
@@ -186,6 +213,7 @@ class BootstrapActivity : Activity() {
                     }
                     startActivity(wrapped)
                     GameDiagnosticSession.handoff()
+                    updateProgress(R.string.bootstrap_status_launching, 100)
                     finish()
                 } catch (t: Throwable) {
                     failAndFinish("Failed to start game: ${t.message}")
@@ -215,7 +243,7 @@ class BootstrapActivity : Activity() {
     private fun installBaseHooks(gameContext: Context, targetPackage: String) {
         // 5. Install base Pine hooks
         if (baseHooksInstalled.compareAndSet(false, true)) {
-            updateProgress(getString(R.string.bootstrap_status_installing_hooks), "", 70)
+            updateProgress(R.string.bootstrap_status_installing_hooks, 70)
             BepInExLog.i("Installing Pine hooks...")
 
             val hooksFinished = AtomicBoolean(false)
@@ -377,12 +405,12 @@ class BootstrapActivity : Activity() {
         dataOnSdCard.mkdirs()
 
         // Extract BepInEx to external storage
-        updateProgress(getString(R.string.bootstrap_status_extracting_runtime), "Preparing mod framework", 15)
+        updateProgress(R.string.bootstrap_status_extracting_runtime, 15, "BepInEx")
         val fileExtractor = FileExtractor(this)
         measure("framework") {
             fileExtractor.extractBepInExIfNeeded(targetPackage) { BepInExLog.i(it) }
             fileExtractor.stageLauncherUiPlugin(targetPackage)
-            updateProgress(getString(R.string.bootstrap_status_extracting_runtime), "", 25)
+            updateProgress(R.string.bootstrap_status_extracting_runtime, 25, ".NET")
             fileExtractor.extractDotnetIfNeeded(targetPackage) { BepInExLog.i(it) }
         }
 
@@ -401,19 +429,19 @@ class BootstrapActivity : Activity() {
         }
 
         // Detect Unity version from game data (FusionCore VersionLookup)
-        updateProgress(getString(R.string.bootstrap_status_detecting_version), "", 45)
+        updateProgress(R.string.bootstrap_status_detecting_version, 45)
         val unityVersion = resolveUnityVersion(appDataDir, copiedData)
         BepInExLog.i("Unity version: $unityVersion")
 
         // Prepare unstripped libunity.so only when explicitly enabled.
         // Offline extract from assets, or download then fall back to assets.
         val useOriginalLibUnity = if (useUnstripped) {
-            updateProgress(getString(R.string.bootstrap_status_downloading_libunity), "", 52)
+            updateProgress(R.string.bootstrap_status_downloading_libunity, 52)
             BepInExLog.i("Preparing unstripped libunity.so...")
             val unstrippedDir = File(File(appDataDir, "libunity"), "unstripped")
             val downloadedLibUnity = measure("libunity") {
                 LibUnityDownloader.ensureLibUnity(this, unstrippedDir) { detail ->
-                    updateProgress(getString(R.string.bootstrap_status_downloading_libunity), detail, 52)
+                    updateProgress(R.string.bootstrap_status_downloading_libunity, 52, detail)
                 }
             }
             if (downloadedLibUnity == null) {
@@ -428,7 +456,7 @@ class BootstrapActivity : Activity() {
         }
 
         // Apply active modpack (or clear for vanilla mode) with per-modpack state persistence
-        updateProgress(getString(R.string.bootstrap_status_preparing), "", 55)
+        updateProgress(R.string.bootstrap_status_deploying, 55)
         val activeModpack = intent.getStringExtra(EXTRA_ACTIVE_MODPACK)
         measure("deployment") {
             RuntimeCoordinator.deployForLaunch(targetPackage, activeModpack,
@@ -451,10 +479,10 @@ class BootstrapActivity : Activity() {
             else -> Unit
         }
         val source = config.source
-        updateProgress(getString(R.string.bootstrap_status_preparing_unity_libraries), "", 57)
+        updateProgress(R.string.bootstrap_status_preparing_unity_libraries, 57)
         val ready = measure("unityLibraries") {
-            UnityLibsDownloader.ensureLibraries(File(bepInExDir, "unity-libs"), unityVersion, source) { detail ->
-                updateProgress(getString(R.string.bootstrap_status_preparing_unity_libraries), detail, 57)
+            UnityLibsDownloader.ensureLibraries(this, File(bepInExDir, "unity-libs"), unityVersion, source) { detail ->
+                updateProgress(R.string.bootstrap_status_preparing_unity_libraries, 57, detail)
             }
         }
         if (!ready) {
@@ -473,7 +501,7 @@ class BootstrapActivity : Activity() {
         }
         fileExtractor.mergeModpackCoreExtras(targetPackage, modpackCore)
 
-        updateProgress(getString(R.string.bootstrap_status_registering_libraries), "", 60)
+        updateProgress(R.string.bootstrap_status_registering_libraries, 60)
         File(gameLibDir).listFiles()?.forEach { file ->
             val name = file.name
             if (name.startsWith("lib") && name.endsWith(".so") && name.length > 6) {
@@ -546,18 +574,22 @@ class BootstrapActivity : Activity() {
 
         if (reason == DataCopyReason.VERSION_CHANGED) {
             BepInExLog.i("Installed game changed ($recorded -> $gameStamp), refreshing copied Data")
-            updateProgress(getString(R.string.bootstrap_status_copy_assets), "Refreshing game data", 30)
         }
 
+        updateProgress(R.string.bootstrap_status_copy_assets, 30)
         DirectoryTransaction(copiedData.parentFile!!).replace(setOf(copiedData.name)) { staged ->
             val target = File(staged, copiedData.name)
             val total = countAssets(gameContext.assets, "bin/Data")
+            val updates = ProgressThrottle()
             var count = 0
             var bytes = 0L
             copyAssetsRecursive(gameContext.assets, "bin/Data", target) { copied ->
                 bytes += copied
                 count++
-                updateProgress(getString(R.string.bootstrap_status_copy_assets), "$count / $total files", 35)
+                if (updates.shouldReport(count == total)) {
+                    updateProgress(R.string.bootstrap_status_copy_assets, BootstrapProgress.copyPercent(count, total),
+                        getString(R.string.bootstrap_files, count, total))
+                }
             }
             check(count == total && File(target, "data.unity3d").length() > 0) { "Incomplete game data" }
             File(target, SOURCE_VERSION_FILE).writeText(gameStamp)
@@ -724,6 +756,20 @@ class BootstrapActivity : Activity() {
     }
 
     // UI helpers
+
+    private fun loadGameIcon(launcherInfo: ActivityInfo) {
+        val icon = try {
+            packageManager.getApplicationIcon(launcherInfo.applicationInfo)
+        } catch (e: Exception) {
+            BepInExLog.w("Failed to load game icon: ${e.message}")
+            getDrawable(R.mipmap.ic_launcher)
+        }
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            gameIcon = icon
+            loading.setGameIcon(icon)
+        }
+    }
 
     private fun resolveTargetOrientation(launcher: ComponentName): Int {
         return try {

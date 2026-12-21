@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#FFFFFF</color>
+
+    <color name="bootstrap_sky">#DFF5E9</color>
+    <color name="bootstrap_surface">#F1F5F3</color>
+    <color name="bootstrap_ink">#15251F</color>
+    <color name="bootstrap_secondary">#4B5E57</color>
+    <color name="bootstrap_accent">#006B53</color>
+    <color name="bootstrap_track">#CDDED5</color>
 </resources>

@@ -85,9 +85,9 @@ object LibUnityDownloader {
         if (!source.offlineMode) {
             val urls = source.downloadUrls(preferProxy)
             for (url in urls) {
-                onProgress("Downloading $fileName...")
+                onProgress(context.getString(R.string.bootstrap_downloading, fileName))
                 BepInExLog.i("$TAG: Downloading $fileName from $url")
-                if (downloadAndVerify(url, destFile, onProgress, minSize) != null) return
+                if (downloadAndVerify(context, url, destFile, onProgress, minSize) != null) return
                 BepInExLog.w("$TAG: Failed $fileName from $url, trying next...")
             }
             BepInExLog.w("$TAG: Network $fileName failed; falling back to assets")
@@ -113,7 +113,7 @@ object LibUnityDownloader {
         fileName: String,
         onProgress: (String) -> Unit
     ): Boolean {
-        onProgress("Extracting $fileName...")
+        onProgress(context.getString(R.string.bootstrap_extracting, fileName))
         return try {
             var extracted = false
             context.assets.open(ASSET_ZIP).use { input ->
@@ -150,6 +150,7 @@ object LibUnityDownloader {
         file.exists() && file.length() > minSize
 
     private fun downloadAndVerify(
+        context: Context,
         urlStr: String,
         destFile: File,
         onProgress: (String) -> Unit,
@@ -157,7 +158,7 @@ object LibUnityDownloader {
     ): File? {
         return try {
             val tempFile = File(destFile.absolutePath + ".tmp")
-            downloadFile(urlStr, tempFile, onProgress)
+            downloadFile(context, urlStr, tempFile, onProgress)
 
             if (tempFile.length() < minSize) {
                 BepInExLog.e("$TAG: Downloaded file too small (${tempFile.length()} bytes)")
@@ -176,6 +177,7 @@ object LibUnityDownloader {
     }
 
     private fun downloadFile(
+        context: Context,
         urlStr: String,
         destFile: File,
         onProgress: (String) -> Unit
@@ -186,7 +188,7 @@ object LibUnityDownloader {
         conn.readTimeout = 60_000
         conn.connect()
 
-        val totalSize = conn.contentLength.toLong()
+        val totalSize = conn.contentLengthLong
         BepInExLog.i("$TAG: Content-Length: $totalSize")
 
         conn.inputStream.use { input ->
@@ -194,13 +196,13 @@ object LibUnityDownloader {
                 val buffer = ByteArray(8192)
                 var bytesRead: Int
                 var totalRead = 0L
+                val updates = ProgressThrottle()
 
                 while (input.read(buffer).also { bytesRead = it } != -1) {
                     output.write(buffer, 0, bytesRead)
                     totalRead += bytesRead
-                    if (totalSize > 0) {
-                        val progress = (totalRead * 100 / totalSize).toInt()
-                        onProgress("$totalRead / $totalSize bytes ($progress%)")
+                    if (updates.shouldReport(totalRead == totalSize)) {
+                        onProgress(BootstrapProgress.downloadDetail(context, totalRead, totalSize))
                     }
                 }
             }

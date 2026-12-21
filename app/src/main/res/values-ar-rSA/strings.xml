@@ -81,7 +81,7 @@
     <string name="modpack_invalid_file">تعديل</string>
     <string name="modpack_invalid_archive">تعديل</string>
     <string name="modpack_select_active">تعديل</string>
-    <string name="modpack_vanilla">تعديل</string>
+    <string name="modpack_vanilla">بدون تعديلات</string>
     <string name="modpack_name_hint">تعديل</string>
     <string name="modpack_game_version">Compatible game version</string>
     <string name="modpack_game_version_hint">Leave empty for any version. Separate multiple versions with commas.</string>
@@ -596,17 +596,25 @@
     <string name="market_direct_imported_modpack">Imported modpack: %s</string>
     <string name="market_direct_cancelled">Download cancelled</string>
     <!-- Bootstrap Loading -->
-    <string name="bootstrap_title">م</string>
-    <string name="bootstrap_status_preparing"> م</string>
-    <string name="bootstrap_status_copy_assets">م</string>
-    <string name="bootstrap_status_detecting_version">م</string>
-    <string name="bootstrap_status_downloading_libunity">Preparing unstripped libunity…</string>
-    <string name="bootstrap_status_preparing_unity_libraries">م</string>
-    <string name="bootstrap_status_extracting_runtime">م</string>
-    <string name="bootstrap_status_registering_libraries">م</string>
-    <string name="bootstrap_status_installing_hooks">م</string>
-    <string name="bootstrap_status_launching">مم</string>
-    <string name="bootstrap_status_error">م</string>
-    <string name="bootstrap_download_progress">م</string>
+    <string name="bootstrap_title">جارٍ تشغيل اللعبة</string>
+    <string name="bootstrap_modpack">حزمة التعديلات · %1$s</string>
+    <string name="bootstrap_status_preparing">جارٍ التحقق من ملفات اللعبة…</string>
+    <string name="bootstrap_status_copy_assets">جارٍ نسخ ملفات اللعبة…</string>
+    <string name="bootstrap_files">تم نسخ %1$d من %2$d</string>
+    <string name="bootstrap_status_detecting_version">جارٍ التحقق من إصدار Unity…</string>
+    <string name="bootstrap_status_downloading_libunity">جارٍ تجهيز محرك اللعبة…</string>
+    <string name="bootstrap_status_deploying">جارٍ تطبيق إعدادات التشغيل…</string>
+    <string name="bootstrap_status_preparing_unity_libraries">جارٍ تجهيز مكتبات Unity…</string>
+    <string name="bootstrap_status_extracting_runtime">جارٍ تجهيز بيئة التشغيل…</string>
+    <string name="bootstrap_status_registering_libraries">جارٍ تحميل مكونات اللعبة…</string>
+    <string name="bootstrap_status_installing_hooks">جارٍ الاتصال بمحرك اللعبة…</string>
+    <string name="bootstrap_status_launching">جارٍ فتح اللعبة…</string>
+    <string name="bootstrap_connecting">جارٍ الاتصال بالخادم…</string>
+    <string name="bootstrap_downloading">جارٍ تنزيل %1$s</string>
+    <string name="bootstrap_extracting">جارٍ استخراج %1$s</string>
+    <string name="bootstrap_bytes">%1$s من %2$s</string>
+    <string name="bootstrap_downloaded">تم تنزيل %1$s</string>
+    <string name="bootstrap_status_error">تعذر تشغيل اللعبة</string>
+    <string name="bootstrap_download_progress">%1$d%% (%2$s من %3$s)</string>
     <string name="runtime_operation_failed">Unable to update modpack state. Please try again.</string>
 </resources>

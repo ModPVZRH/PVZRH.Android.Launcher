@@ -1,5 +1,6 @@
 package com.bepinex.android
 
+import android.content.Context
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -23,7 +24,7 @@ object UnityLibsDownloader {
      * @return true if the ZIP is ready (cached or freshly downloaded)
      */
     internal fun ensureLibraries(
-        outputDir: File, version: String, source: String, onProgress: (String) -> Unit = {}
+        context: Context, outputDir: File, version: String, source: String, onProgress: (String) -> Unit = {}
     ): Boolean {
         if (source.isBlank()) {
             GameDiagnosticSession.metric("unityLibraries.cache", "disabled")
@@ -39,7 +40,7 @@ object UnityLibsDownloader {
         val ready = UnityLibraryCache.ensure(zip, url?.let {
             { temp ->
                 attempts++
-                downloadZip(temp, it, onProgress)
+                downloadZip(context, temp, it, onProgress)
             }
         })
         GameDiagnosticSession.metric("unityLibraries.attempts", attempts)
@@ -48,7 +49,7 @@ object UnityLibsDownloader {
             attempts == 0 -> "hit"
             else -> "download"
         })
-        if (ready && attempts == 0) onProgress("Unity libraries cached")
+        if (ready && attempts == 0) BepInExLog.i("$TAG: Unity libraries cached")
         return ready
     }
 
@@ -65,9 +66,9 @@ object UnityLibsDownloader {
 
     // Download
 
-    private fun downloadZip(destFile: File, url: URL, onProgress: (String) -> Unit): Boolean {
+    private fun downloadZip(context: Context, destFile: File, url: URL, onProgress: (String) -> Unit): Boolean {
         BepInExLog.i("$TAG: Downloading Unity base libraries")
-        onProgress("Connecting to server...")
+        onProgress(context.getString(R.string.bootstrap_connecting))
 
         var connection: HttpURLConnection? = null
         try {
@@ -81,29 +82,26 @@ object UnityLibsDownloader {
             val status = connection.responseCode
             if (status !in 200..299) {
                 BepInExLog.e("$TAG: HTTP $status  -- cannot download unity base libraries")
-                onProgress("Download failed (HTTP $status)")
+                onProgress("HTTP $status")
                 return false
             }
 
             val totalBytes = connection.contentLengthLong
             val totalStr = formatSize(totalBytes)
             BepInExLog.i("$TAG: Downloading $totalStr...")
-            onProgress("0 / $totalStr")
+            onProgress(BootstrapProgress.downloadDetail(context, 0, totalBytes))
 
             connection.inputStream.use { input ->
                 FileOutputStream(destFile).use { output ->
                     val buffer = ByteArray(8192)
                     var downloaded = 0L
-                    var lastProgress = 0L
+                    val updates = ProgressThrottle()
                     var bytes: Int
                     while (input.read(buffer).also { bytes = it } != -1) {
                         output.write(buffer, 0, bytes)
                         downloaded += bytes
-                        val now = System.currentTimeMillis()
-                        if (now - lastProgress > 500) {
-                            val pct = if (totalBytes > 0) (downloaded * 100 / totalBytes).toInt() else 0
-                            onProgress("$pct%  ${formatSize(downloaded)} / $totalStr")
-                            lastProgress = now
+                        if (updates.shouldReport(downloaded == totalBytes)) {
+                            onProgress(BootstrapProgress.downloadDetail(context, downloaded, totalBytes))
                         }
                     }
                 }
