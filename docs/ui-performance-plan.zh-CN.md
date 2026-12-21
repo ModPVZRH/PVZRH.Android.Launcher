@@ -1,6 +1,6 @@
 # 启动器 UI 流畅度优化方案
 
-2026 年 12 月 22 日，基于 `perf/launcher-startup-runtime` 的 `bd2cfde`。本文是实施方案，尚未修改应用。
+2026 年 12 月 22 日，基于 `perf/launcher-startup-runtime` 的 `bd2cfde`。本文保留实施前的观察和验收目标。实际采用的方案、真机数据与未达目标见[优化结果](ui-performance-results.zh-CN.md)。
 
 第一轮聚焦底部标签切换、整合包和市场详情的打开与返回。保留现有外观、左右滑动和返回手势。目标是点击后立即有反馈，页面平稳移动，返回时能接着看刚才那一行。
 
