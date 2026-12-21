@@ -10,7 +10,7 @@ object NavRoutes {
     const val CREDITS = "credits"
     const val LOG_VIEWER = "log_viewer/{packageName}/{modpackName}"
     const val LOG_VIEWER_SETTINGS = "log_viewer_settings"
-    const val CONFIG_EDITOR = "config_editor/{filePath}"
+    const val CONFIG_EDITOR = "config_editor/{packageName}/{modpackName}/{filePath}"
     const val VIEWER_SETTINGS = "viewer_settings"
     const val MOD_FILE_BROWSER = "mod_file_browser/{packageName}/{modpackName}"
     const val SAVE_IMPORT = "save_import/{packageName}"
@@ -20,7 +20,8 @@ object NavRoutes {
         "modpack_detail/$packageName/$modpackName"
     fun settings(packageName: String) = "settings/$packageName"
     fun logViewer(packageName: String, modpackName: String) = "log_viewer/$packageName/$modpackName"
-    fun configEditor(filePath: String) = "config_editor/${java.net.URLEncoder.encode(filePath, "UTF-8")}"
+    fun configEditor(packageName: String, modpackName: String, filePath: String) =
+        "config_editor/$packageName/${android.net.Uri.encode(modpackName)}/${android.net.Uri.encode(filePath)}"
     fun modFileBrowser(packageName: String, modpackName: String) =
         "mod_file_browser/$packageName/$modpackName"
     fun saveImport(packageName: String) = "save_import/$packageName"

@@ -13,6 +13,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -143,7 +144,6 @@ fun MarketModDetailScreen(
         }
         if (mod != null) {
             withContext(Dispatchers.IO) { MarketApi.recordView(context, modId) }
-            MarketApi.findCachedMod(modId)?.let { mod = it }
         }
     }
 
@@ -861,26 +861,23 @@ private fun MarketDescriptionBlock(document: MarkdownDocument?, index: Int, coun
     val top = if (index == 0) 18.dp else 0.dp
     val bottom = if (index == count - 1) 18.dp else 0.dp
     val shape = RoundedCornerShape(top, top, bottom, bottom)
-    Card(
-        modifier = Modifier.fillMaxWidth().glassSurface(shape),
-        shape = shape,
-        colors = marketCardColors(),
-        elevation = marketCardElevation()
+    Box(
+        Modifier.fillMaxWidth().glassSurface(shape)
+            .background(glassContainerColor(MaterialTheme.colorScheme.surface), shape)
+            .padding(
+                start = 16.dp, end = 16.dp,
+                top = if (index == 0) 16.dp else 0.dp,
+                bottom = if (index == count - 1) 16.dp else 0.dp
+            )
     ) {
-        Box(Modifier.padding(
-            start = 16.dp, end = 16.dp,
-            top = if (index == 0) 16.dp else 0.dp,
-            bottom = if (index == count - 1) 16.dp else 0.dp
-        )) {
-            when {
-                document == null -> Spacer(Modifier.height(64.dp))
-                document.size == 0 -> Text(
-                    text = stringResource(R.string.market_no_description),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                else -> document.Block(index)
-            }
+        when {
+            document == null -> Spacer(Modifier.height(64.dp))
+            document.size == 0 -> Text(
+                text = stringResource(R.string.market_no_description),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            else -> document.Block(index)
         }
     }
 }

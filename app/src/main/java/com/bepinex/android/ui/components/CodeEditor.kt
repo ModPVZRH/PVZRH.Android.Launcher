@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,10 +41,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -156,15 +155,11 @@ fun CodeEditor(
         verticalScroll.scrollTo(verticalScroll.maxValue)
     }
 
-    val sourceLineCount = remember(value.text) { 1 + value.text.count { it == '\n' } }
-    val currentLine = remember(value.text, value.selection.start) {
-        val caret = value.selection.start.coerceIn(0, value.text.length)
-        1 + value.text.take(caret).count { it == '\n' }
-    }
-    val currentColumn = remember(value.text, value.selection.start) {
-        val caret = value.selection.start.coerceIn(0, value.text.length)
-        if (caret == 0) 1 else caret - value.text.lastIndexOf('\n', caret - 1)
-    }
+    val starts = remember(value.text) { sourceLineStarts(value.text) }
+    val sourceLineCount = starts.size
+    val caret = value.selection.start.coerceIn(0, value.text.length)
+    val currentLine = starts.lineAt(caret) + 1
+    val currentColumn = caret - starts[currentLine - 1] + 1
     val gutterWidth = rememberGutterWidth(sourceLineCount, textStyle)
 
     Surface(
@@ -211,11 +206,10 @@ fun CodeEditor(
                 ) {
                     if (showLineNumbers) {
                         LineNumberGutter(
-                            text = value.text,
+                            starts = starts,
                             layout = textLayout,
-                            sourceLineCount = sourceLineCount,
+                            scroll = verticalScroll,
                             currentLine = currentLine,
-                            wordWrap = wordWrap,
                             textStyle = textStyle,
                             numberColor = palette.lineNumber,
                             currentNumberColor = palette.currentLineNumber,
@@ -311,11 +305,10 @@ private fun rememberGutterWidth(sourceLineCount: Int, textStyle: TextStyle): Dp 
 
 @Composable
 private fun LineNumberGutter(
-    text: String,
+    starts: IntArray,
     layout: TextLayoutResult?,
-    sourceLineCount: Int,
+    scroll: ScrollState,
     currentLine: Int,
-    wordWrap: Boolean,
     textStyle: TextStyle,
     numberColor: Color,
     currentNumberColor: Color,
@@ -327,43 +320,28 @@ private fun LineNumberGutter(
         textAlign = TextAlign.End
     )
 
-    if (!wordWrap || layout == null) {
-        val digits = sourceLineCount.toString().length.coerceAtLeast(2)
-        val numbers = remember(sourceLineCount, currentLine, digits, numberColor, currentNumberColor) {
-            buildAnnotatedString {
-                for (line in 1..sourceLineCount) {
-                    if (line > 1) append('\n')
-                    val start = length
-                    append(line.toString().padStart(digits))
-                    addStyle(
-                        SpanStyle(
-                            color = if (line == currentLine) currentNumberColor else numberColor,
-                            fontWeight = if (line == currentLine) FontWeight.Medium else FontWeight.Normal
-                        ),
-                        start,
-                        length
-                    )
-                }
-            }
-        }
-        Text(
-            text = numbers,
-            style = gutterStyle,
-            modifier = modifier.padding(start = 8.dp, end = 8.dp),
-            softWrap = false
-        )
+    if (layout == null || layout.lineCount == 0) {
+        Box(modifier)
         return
     }
-
-    val marks = remember(text, layout) { sourceLineMarks(text, layout) }
     val contentHeight = with(density) { layout.size.height.toDp() }
-    val textMeasurer = rememberTextMeasurer()
+    val textMeasurer = rememberTextMeasurer(cacheSize = 96)
     val rightPaddingPx = with(density) { 8.dp.toPx() }
 
     Canvas(modifier = modifier.height(contentHeight)) {
-        for (index in marks.indices) {
+        // Read scroll state while drawing. Wrapped continuations have no source line number.
+        val firstY = (scroll.value - 10.dp.toPx()).coerceAtLeast(0f)
+        val lastY = scroll.value + scroll.viewportSize
+        val firstVisual = layout.getLineForVerticalPosition(firstY)
+        val first = starts.lineAt(layout.getLineStart(firstVisual))
+        for (index in first until starts.size) {
+            if (starts[index] > layout.layoutInput.text.length) break
+            val visual = layout.getLineForOffset(starts[index])
+            val top = layout.getLineTop(visual)
+            if (top > lastY) break
+            val height = layout.getLineBottom(visual) - top
+            if (top + height < firstY) continue
             val line = index + 1
-            val mark = marks[index]
             val measured = textMeasurer.measure(
                 text = line.toString(),
                 style = gutterStyle.copy(
@@ -377,28 +355,21 @@ private fun LineNumberGutter(
                 textLayoutResult = measured,
                 topLeft = Offset(
                     x = size.width - measured.size.width - rightPaddingPx,
-                    y = mark.top + ((mark.height - measured.size.height) / 2f)
+                    y = top + ((height - measured.size.height) / 2f)
                 )
             )
         }
     }
 }
 
-private data class LineGutterMark(val top: Float, val height: Float)
+internal fun sourceLineStarts(text: String): IntArray {
+    val starts = IntArray(1 + text.count { it == '\n' })
+    var line = 1
+    text.forEachIndexed { index, char -> if (char == '\n') starts[line++] = index + 1 }
+    return starts
+}
 
-private fun sourceLineMarks(text: String, layout: TextLayoutResult): List<LineGutterMark> {
-    if (layout.lineCount <= 0) return listOf(LineGutterMark(0f, 0f))
-    val marks = ArrayList<LineGutterMark>(text.count { it == '\n' } + 1)
-    var offset = 0
-    val lastIndex = layout.layoutInput.text.length
-    while (true) {
-        val visual = layout.getLineForOffset(offset.coerceIn(0, lastIndex))
-        val top = layout.getLineTop(visual)
-        marks.add(LineGutterMark(top, layout.getLineBottom(visual) - top))
-        val newline = text.indexOf('\n', startIndex = offset)
-        if (newline < 0) break
-        offset = newline + 1
-        if (offset > text.length) break
-    }
-    return marks
+internal fun IntArray.lineAt(offset: Int): Int {
+    val found = binarySearch(offset)
+    return if (found >= 0) found else (-found - 2).coerceAtLeast(0)
 }

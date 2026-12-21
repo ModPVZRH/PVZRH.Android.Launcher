@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import com.bepinex.android.decodeIcon
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -216,7 +218,7 @@ object ModpackShortcutHelper {
     private fun getShortcutId(packageName: String, modpackName: String): String =
         "modpack_${packageName}_${modpackName}"
 
-    fun createShortcut(
+    suspend fun createShortcut(
         context: Context,
         packageName: String,
         modpackName: String,
@@ -228,7 +230,7 @@ object ModpackShortcutHelper {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
 
-        val icon = getShortcutIcon(context, packageName, modpackName)
+        val icon = withContext(Dispatchers.IO) { getShortcutIcon(context, packageName, modpackName) }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val shortcutManager = context.getSystemService(ShortcutManager::class.java)
@@ -278,7 +280,7 @@ object ModpackShortcutHelper {
         val iconFile = manager.getModpackIconFile(packageName, modpackName)
 
         if (iconFile != null && iconFile.exists()) {
-            val bitmap = BitmapFactory.decodeFile(iconFile.absolutePath)
+            val bitmap = decodeIcon(108) { iconFile.inputStream() }
             if (bitmap != null) {
                 val size = 108
                 val scaled = Bitmap.createScaledBitmap(bitmap, size, size, true)

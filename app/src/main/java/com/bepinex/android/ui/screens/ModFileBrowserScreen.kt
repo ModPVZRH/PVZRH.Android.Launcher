@@ -31,6 +31,9 @@ import com.bepinex.android.ui.theme.glassContainerColor
 import com.bepinex.android.ui.theme.glassSurface
 import com.bepinex.android.ui.theme.glassTopBarColors
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val EDITABLE_TEXT_EXTENSIONS = setOf(
     "cfg", "conf", "config", "ini", "json", "json5", "log", "lua", "txt",
@@ -38,29 +41,34 @@ private val EDITABLE_TEXT_EXTENSIONS = setOf(
     "ts", "sh", "bat", "ps1"
 )
 
-private fun isEditableTextFile(file: File): Boolean =
-    file.isFile && file.extension.lowercase() in EDITABLE_TEXT_EXTENSIONS
+internal fun isEditableTextFile(file: File): Boolean =
+    file.extension.lowercase() in EDITABLE_TEXT_EXTENSIONS
 
-private fun canonicalPath(file: File): String =
-    runCatching { file.canonicalPath }.getOrElse { file.absoluteFile.path }
-
-private fun isInsideRoot(file: File, root: File): Boolean {
-    val rootPath = canonicalPath(root).trimEnd(File.separatorChar) + File.separator
-    val filePath = canonicalPath(file)
-    return filePath == canonicalPath(root) || filePath.startsWith(rootPath)
+internal data class BrowserEntry(
+    val file: File,
+    val isDirectory: Boolean,
+    val size: Long,
+    val protected: Boolean,
+    val editable: Boolean
+) {
+    val name = file.name
+    val typeLabel = if (isDirectory) "" else file.extension.uppercase().ifBlank { "FILE" }
 }
 
-/** Only the metadata file at the modpack root is protected. */
-private fun isProtectedModpackFile(file: File, root: File): Boolean {
-    val parent = file.parentFile ?: return false
-    return file.isFile && file.name.equals("modpack.json", ignoreCase = true) &&
-        canonicalPath(parent) == canonicalPath(root)
-}
-
-private fun fileTypeLabel(file: File): String = when {
-    file.isDirectory -> ""
-    file.extension.isNotBlank() -> file.extension.uppercase()
-    else -> "FILE"
+internal fun listBrowserEntries(root: File, directory: File): List<BrowserEntry>? {
+    val safeRoot = runCatching { root.canonicalFile }.getOrNull() ?: return null
+    val current = runCatching { directory.canonicalFile }.getOrNull() ?: return null
+    if (!current.toPath().startsWith(safeRoot.toPath()) || !current.isDirectory) return null
+    val entries = directory.listFiles() ?: return null
+    return entries.mapNotNull { file ->
+        val target = runCatching { file.canonicalFile }.getOrNull() ?: return@mapNotNull null
+        if (!target.toPath().startsWith(safeRoot.toPath())) return@mapNotNull null
+        val folder = target.isDirectory
+        if (!folder && !target.isFile) return@mapNotNull null
+        val protected = !folder && target.parentFile == safeRoot && target.name.equals("modpack.json", true)
+        BrowserEntry(file, folder, if (folder) 0 else target.length(), protected,
+            !folder && !protected && isEditableTextFile(target))
+    }.sortedWith(compareBy<BrowserEntry> { !it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 }
 
 /**
@@ -73,37 +81,37 @@ fun ModFileBrowserScreen(
     onNavigateBack: () -> Unit,
     onDirectoryChanged: (File) -> Unit = {},
     onFileClick: (File) -> Unit = {},
-    onDeleteFile: (File) -> Boolean = { false }
+    onDeleteFile: suspend (File) -> Boolean = { false }
 ) {
     val browserRootDirectory = remember(rootDirectory.absolutePath) {
         rootDirectory.absoluteFile
     }
-    val rootPath = remember(browserRootDirectory) { canonicalPath(browserRootDirectory) }
+    val rootPath = browserRootDirectory.path
+    val scope = rememberCoroutineScope()
+    var deleting by remember { mutableStateOf(false) }
     var currentDirectoryPath by rememberSaveable(rootPath) { mutableStateOf(rootPath) }
     var browserRefreshKey by remember { mutableStateOf(0) }
     var filePendingDeletion by remember { mutableStateOf<File?>(null) }
     var deleteFailed by remember { mutableStateOf(false) }
 
     val currentDirectory = remember(currentDirectoryPath) { File(currentDirectoryPath) }
-    val currentDirectoryIsSafe = isInsideRoot(currentDirectory, browserRootDirectory)
-    val entries = remember(currentDirectory.absolutePath, browserRefreshKey) {
-        if (!currentDirectoryIsSafe || !currentDirectory.isDirectory) {
-            emptyList()
-        } else {
-            currentDirectory.listFiles()
-                ?.filter { isInsideRoot(it, browserRootDirectory) }
-                ?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
-                ?: emptyList()
-        }
+    var entries by remember(currentDirectory, browserRefreshKey) { mutableStateOf<List<BrowserEntry>?>(null) }
+    var loading by remember(currentDirectory, browserRefreshKey) { mutableStateOf(true) }
+    LaunchedEffect(browserRootDirectory, currentDirectory, browserRefreshKey) {
+        entries = withContext(Dispatchers.IO) { listBrowserEntries(browserRootDirectory, currentDirectory) }
+        loading = false
     }
-    val canNavigateUp = currentDirectoryPath != rootPath && currentDirectoryIsSafe
+    val rows = entries.orEmpty()
+    val canNavigateUp = currentDirectoryPath != rootPath &&
+        currentDirectory.toPath().normalize().startsWith(browserRootDirectory.toPath())
 
     fun navigateUp() {
+        if (deleting) return
         val parent = currentDirectory.parentFile
-        if (canNavigateUp && parent != null && isInsideRoot(parent, browserRootDirectory)) {
-            currentDirectoryPath = canonicalPath(parent)
+        if (canNavigateUp && parent != null) {
+            currentDirectoryPath = parent.path
             onDirectoryChanged(parent)
-        } else if (currentDirectoryPath == rootPath || !currentDirectoryIsSafe) {
+        } else {
             onNavigateBack()
         }
     }
@@ -125,7 +133,7 @@ fun ModFileBrowserScreen(
                         )
                         if (canNavigateUp) {
                             Text(
-                                relativePath(currentDirectory, browserRootDirectory),
+                                currentDirectory.relativeTo(browserRootDirectory).path,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -147,11 +155,12 @@ fun ModFileBrowserScreen(
         }
     ) { padding ->
         when {
-            !currentDirectoryIsSafe || !currentDirectory.isDirectory -> BrowserEmptyState(
+            loading -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(padding))
+            entries == null -> BrowserEmptyState(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 text = stringResource(R.string.mod_file_browser_missing)
             )
-            entries.isEmpty() -> BrowserEmptyState(
+            rows.isEmpty() -> BrowserEmptyState(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 text = stringResource(R.string.mod_file_browser_empty)
             )
@@ -160,10 +169,10 @@ fun ModFileBrowserScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
             ) {
-                items(entries, key = { canonicalPath(it) }, contentType = { if (it.isDirectory) "directory" else "file" }) { entry ->
-                    val isProtected = isProtectedModpackFile(entry, browserRootDirectory)
-                    val canEdit = !isProtected && isEditableTextFile(entry)
-                    val typeLabel = fileTypeLabel(entry)
+                items(rows, key = { it.file.path }, contentType = { it.isDirectory }) { entry ->
+                    val isProtected = entry.protected
+                    val canEdit = entry.editable
+                    val typeLabel = entry.typeLabel
                     val accessibilityDescription = when {
                         entry.isDirectory -> entry.name
                         isProtected -> "${entry.name}, ${stringResource(R.string.mod_file_browser_protected)}"
@@ -192,10 +201,10 @@ fun ModFileBrowserScreen(
                         onClick = {
                             when {
                                 entry.isDirectory -> {
-                                    currentDirectoryPath = canonicalPath(entry)
-                                    onDirectoryChanged(entry)
+                                    currentDirectoryPath = entry.file.path
+                                    onDirectoryChanged(entry.file)
                                 }
-                                canEdit -> onFileClick(entry)
+                                canEdit -> onFileClick(entry.file)
                             }
                         }
                     ) {
@@ -218,8 +227,8 @@ fun ModFileBrowserScreen(
                                     when {
                                         entry.isDirectory -> stringResource(R.string.mod_file_browser_directory)
                                         isProtected -> stringResource(R.string.mod_file_browser_protected_file)
-                                        canEdit -> stringResource(R.string.mod_file_browser_editable_file, "$typeLabel · ${formatFileSize(entry.length())}")
-                                        else -> stringResource(R.string.mod_file_browser_unsupported_file, "$typeLabel · ${formatFileSize(entry.length())}")
+                                        canEdit -> stringResource(R.string.mod_file_browser_editable_file, "$typeLabel · ${formatFileSize(entry.size)}")
+                                        else -> stringResource(R.string.mod_file_browser_unsupported_file, "$typeLabel · ${formatFileSize(entry.size)}")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -227,8 +236,7 @@ fun ModFileBrowserScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            val canDelete = entry.isFile && !isProtected &&
-                                isInsideRoot(entry, browserRootDirectory)
+                            val canDelete = !entry.isDirectory && !isProtected
                             CompositionLocalProvider(
                                 LocalMinimumInteractiveComponentSize provides Dp.Unspecified
                             ) {
@@ -258,7 +266,7 @@ fun ModFileBrowserScreen(
                                             canDelete -> IconButton(
                                                 onClick = {
                                                     deleteFailed = false
-                                                    filePendingDeletion = entry
+                                                    filePendingDeletion = entry.file
                                                 },
                                                 modifier = Modifier.size(40.dp)
                                             ) {
@@ -285,10 +293,9 @@ fun ModFileBrowserScreen(
     }
 
     filePendingDeletion?.let { file ->
-        val stillAllowed = isInsideRoot(file, browserRootDirectory) &&
-            file.isFile && !isProtectedModpackFile(file, browserRootDirectory)
         GlassAlertDialog(
             onDismissRequest = {
+                if (deleting) return@GlassAlertDialog
                 filePendingDeletion = null
                 deleteFailed = false
             },
@@ -296,10 +303,9 @@ fun ModFileBrowserScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.mod_file_browser_delete_message, file.name))
-                    if (!stillAllowed || deleteFailed) {
+                    if (deleteFailed) {
                         Text(
-                            if (!stillAllowed) stringResource(R.string.mod_file_browser_protected_file)
-                            else stringResource(R.string.mod_file_browser_delete_failed),
+                            stringResource(R.string.mod_file_browser_delete_failed),
                             color = MaterialTheme.colorScheme.error
                         )
                     }
@@ -307,14 +313,19 @@ fun ModFileBrowserScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = stillAllowed,
+                    enabled = !deleting,
                     onClick = {
-                        if (stillAllowed && onDeleteFile(file)) {
-                            filePendingDeletion = null
-                            deleteFailed = false
-                            browserRefreshKey++
-                        } else {
-                            deleteFailed = true
+                        deleting = true
+                        scope.launch {
+                            try {
+                                deleteFailed = !onDeleteFile(file)
+                                if (!deleteFailed) {
+                                    filePendingDeletion = null
+                                    browserRefreshKey++
+                                }
+                            } finally {
+                                deleting = false
+                            }
                         }
                     }
                 ) {
@@ -322,7 +333,7 @@ fun ModFileBrowserScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !deleting, onClick = {
                     filePendingDeletion = null
                     deleteFailed = false
                 }) {
@@ -339,8 +350,3 @@ private fun BrowserEmptyState(modifier: Modifier, text: String) {
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
-
-private fun relativePath(file: File, root: File): String =
-    runCatching {
-        File(canonicalPath(file)).relativeTo(File(canonicalPath(root))).path
-    }.getOrDefault(file.name)

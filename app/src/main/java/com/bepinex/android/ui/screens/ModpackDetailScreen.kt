@@ -116,6 +116,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import com.bepinex.android.R
 import com.bepinex.android.modpack.ModpackManager
+import com.bepinex.android.modpack.ModpackDetails
 import com.bepinex.android.modpack.ModpackMeta
 import com.bepinex.android.modpack.ModpackMod
 import com.bepinex.android.ui.theme.GlassAlertDialog
@@ -131,16 +132,23 @@ import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.io.File
 
+/** Built alongside the directory snapshot, before it is published to Compose. */
+internal class ModpackRows(val details: ModpackDetails) {
+    val byName = details.mods.sortedWith(ModSortMode.DISPLAY_NAME.comparator)
+    val categories = details.mods.mapNotNull { it.category?.takeIf(String::isNotBlank) }
+        .distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
+    val hasUncategorized = details.mods.any { it.category.isNullOrBlank() }
+}
+
 /**
  * Manage mods within a specific modpack and edit config files.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ModpackDetailScreen(
+internal fun ModpackDetailScreen(
     packageName: String,
     modpackName: String,
-    mods: List<ModpackMod>,
-    configFiles: List<File>,
+    rows: ModpackRows,
     onNavigateBack: () -> Unit,
     onAddMod: () -> Unit,
     onDeleteMod: (ModpackMod) -> Unit,
@@ -158,6 +166,8 @@ fun ModpackDetailScreen(
     loadFailed: Boolean = false,
     onRetry: () -> Unit = {}
 ) {
+    val mods = rows.details.mods
+    val configFiles = rows.details.configFiles
     val context = LocalContext.current
     val manager = remember { ModpackManager() }
     val scanScope = rememberCoroutineScope()
@@ -176,13 +186,11 @@ fun ModpackDetailScreen(
     var importSourceName by remember { mutableStateOf<String?>(null) }
     var importSourceMods by remember { mutableStateOf<List<ModpackMod>>(emptyList()) }
     var selectedImportPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val sortedMods = remember(mods, sortMode) { mods.sortedWith(sortMode.comparator) }
-    val categoryNames = remember(mods) {
-        mods.mapNotNull { it.category?.takeIf(String::isNotBlank) }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+    val sortedMods = remember(rows, sortMode) {
+        if (sortMode == ModSortMode.DISPLAY_NAME) rows.byName else mods.sortedWith(sortMode.comparator)
     }
-    val hasUncategorized = remember(mods) { mods.any { it.category.isNullOrBlank() } }
+    val categoryNames = rows.categories
+    val hasUncategorized = rows.hasUncategorized
     val activeCategoryFilter = when (val filter = categoryFilter) {
         is ModCategoryFilter.Named ->
             if (filter.name in categoryNames) filter else ModCategoryFilter.All
@@ -340,9 +348,6 @@ fun ModpackDetailScreen(
                 .padding(padding)
                 .navigationBarsPadding()
         ) {
-            if (scanningDownloads || isLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -618,6 +623,9 @@ fun ModpackDetailScreen(
                 }
             }
         }
+            if (scanningDownloads || isLoading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter))
+            }
             ListScrollbar(
                 listState = listState,
                 itemLabels = remember(filteredMods, filteredConfigs, mods, searchQuery, activeCategoryFilter) {

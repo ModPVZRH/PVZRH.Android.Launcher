@@ -399,7 +399,9 @@ object MarketApi {
         return parseCategoryPayload(body)
     }
 
-    private fun isCacheFresh(savedAt: Long): Boolean =
+    internal fun cacheTime(): Long = modsCachedAt
+
+    internal fun isCacheFresh(savedAt: Long): Boolean =
         savedAt > 0L && System.currentTimeMillis() - savedAt < CACHE_MAX_AGE_MS
 
     private fun namedCacheFile(context: Context, fileName: String): File =

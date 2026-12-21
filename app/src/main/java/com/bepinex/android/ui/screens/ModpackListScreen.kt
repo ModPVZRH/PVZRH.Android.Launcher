@@ -1,6 +1,6 @@
 package com.bepinex.android.ui.screens
 
-import android.graphics.BitmapFactory
+import com.bepinex.android.decodeIcon
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -121,12 +121,15 @@ fun ModpackListScreen(
                 it.toString().endsWith(".webp", true) -> "webp"
                 else -> "png"
             }
-            context.contentResolver.openInputStream(it)?.use { stream ->
-                val bitmap = BitmapFactory.decodeStream(stream)
-                if (bitmap != null) {
-                    manager.saveModpackIcon(packageName, targetName, bitmap, ext)
-                    internalIconRefreshKey++
+            scanScope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val bitmap = checkNotNull(decodeIcon(512) { context.contentResolver.openInputStream(uri) })
+                        manager.saveModpackIcon(packageName, targetName, bitmap, ext)
+                    }.isSuccess
                 }
+                if (saved) internalIconRefreshKey++
+                else android.widget.Toast.makeText(context, R.string.runtime_operation_failed, android.widget.Toast.LENGTH_SHORT).show()
             }
         }
         editingIconForModpack = null
@@ -438,13 +441,13 @@ private fun ModpackCard(
     modifier: Modifier = Modifier
 ) {
     val manager = remember { ModpackManager() }
-    var iconBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var iconBitmap by remember(packageName, modpack.name) { mutableStateOf<android.graphics.Bitmap?>(null) }
 
     // Reload icon whenever iconRefreshKey changes
-    LaunchedEffect(iconRefreshKey, modpack.name) {
+    LaunchedEffect(iconRefreshKey, packageName, modpack.name) {
         iconBitmap = withContext(Dispatchers.IO) {
             val file = manager.getModpackIconFile(packageName, modpack.name)
-            if (file != null && file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+            file?.let { decodeIcon(256) { file.inputStream() } }
         }
     }
 
@@ -611,27 +614,34 @@ private fun EditModpackDialog(
 ) {
     val context = LocalContext.current
     val manager = remember { ModpackManager() }
+    val scope = rememberCoroutineScope()
     var name by remember(modpack.name) { mutableStateOf(modpack.name) }
     var gameVersion by remember(modpack.name) { mutableStateOf(modpack.gameVersion) }
     var renameFailed by remember(modpack.name) { mutableStateOf(false) }
-    var iconBitmap by remember(modpack.name) {
-        mutableStateOf(
-            manager.getModpackIconFile(packageName, modpack.name)?.let {
-                BitmapFactory.decodeFile(it.absolutePath)
-            }
-        )
-    }
+    var iconBitmap by remember(modpack.name) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var hasNewIcon by remember(modpack.name) { mutableStateOf(false) }
+    var iconLoading by remember(modpack.name) { mutableStateOf(false) }
+    LaunchedEffect(packageName, modpack.name) {
+        val current = withContext(Dispatchers.IO) {
+            manager.getModpackIconFile(packageName, modpack.name)?.let { file -> decodeIcon(256) { file.inputStream() } }
+        }
+        if (!hasNewIcon) iconBitmap = current
+    }
     var showPermissionDialog by remember(modpack.name) { mutableStateOf(false) }
     val trimmedName = name.trim()
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let {
-            context.contentResolver.openInputStream(it)?.use { stream ->
-                iconBitmap = BitmapFactory.decodeStream(stream)
-                hasNewIcon = true
+        if (uri != null) {
+            iconLoading = true
+            scope.launch {
+                val selected = withContext(Dispatchers.IO) { decodeIcon(512) { context.contentResolver.openInputStream(uri) } }
+                if (selected != null) {
+                    iconBitmap = selected
+                    hasNewIcon = true
+                }
+                iconLoading = false
             }
         }
     }
@@ -650,7 +660,7 @@ private fun EditModpackDialog(
                         modifier = Modifier
                             .size(56.dp)
                             .clip(CircleShape)
-                            .clickable { imagePicker.launch("image/*") },
+                            .clickable(enabled = !iconLoading) { imagePicker.launch("image/*") },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
                     ) {
@@ -718,7 +728,7 @@ private fun EditModpackDialog(
                 )
 
                 ShortcutActionButton(
-                    enabled = trimmedName.isNotEmpty(),
+                    enabled = trimmedName.isNotEmpty() && !iconLoading,
                     onClick = {
                         if (!ModpackShortcutHelper.hasShortcutPermission(context)) {
                             showPermissionDialog = true
@@ -738,7 +748,7 @@ private fun EditModpackDialog(
                         onSave(trimmedName, false, if (hasNewIcon) iconBitmap else null, gameVersion.trim())
                     }
                 },
-                enabled = trimmedName.isNotEmpty()
+                enabled = trimmedName.isNotEmpty() && !iconLoading
             ) {
                 Text(stringResource(R.string.ok))
             }
@@ -989,7 +999,9 @@ fun CreateModpackDialog(
 ) {
     var name by remember { mutableStateOf(initialName) }
     var gameVersion by remember { mutableStateOf(currentGameVersion) }
-    var createShortcut by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var iconLoading by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
     var iconBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var showPermissionDialog by remember { mutableStateOf(false) }
     var duplicateName by remember { mutableStateOf(false) }
@@ -997,20 +1009,29 @@ fun CreateModpackDialog(
     val trimmedName = name.trim()
     val context = LocalContext.current
     fun submit(withShortcut: Boolean) {
-        if (trimmedName.isEmpty()) return
-        if (packageName.isNotBlank() && manager.modpackDirectoryExists(packageName, trimmedName)) {
-            duplicateName = true
-            return
+        if (trimmedName.isEmpty() || checking || iconLoading) return
+        checking = true
+        scope.launch {
+            val exists = withContext(Dispatchers.IO) {
+                packageName.isNotBlank() && manager.modpackDirectoryExists(packageName, trimmedName)
+            }
+            checking = false
+            if (trimmedName != name.trim()) return@launch
+            if (exists) duplicateName = true
+            else if (withShortcut && !ModpackShortcutHelper.hasShortcutPermission(context)) showPermissionDialog = true
+            else onCreate(trimmedName, withShortcut, iconBitmap, gameVersion.trim())
         }
-        onCreate(trimmedName, withShortcut, iconBitmap, gameVersion.trim())
     }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let {
-            context.contentResolver.openInputStream(it)?.use { stream ->
-                iconBitmap = BitmapFactory.decodeStream(stream)
+        if (uri != null) {
+            iconLoading = true
+            scope.launch {
+                val selected = withContext(Dispatchers.IO) { decodeIcon(512) { context.contentResolver.openInputStream(uri) } }
+                if (selected != null) iconBitmap = selected
+                iconLoading = false
             }
         }
     }
@@ -1029,7 +1050,7 @@ fun CreateModpackDialog(
                         modifier = Modifier
                             .size(56.dp)
                             .clip(CircleShape)
-                            .clickable { imagePicker.launch("image/*") },
+                            .clickable(enabled = !iconLoading && !checking) { imagePicker.launch("image/*") },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
                     ) {
@@ -1099,26 +1120,17 @@ fun CreateModpackDialog(
                 )
 
                 ShortcutActionButton(
-                    enabled = trimmedName.isNotEmpty(),
+                    enabled = trimmedName.isNotEmpty() && !iconLoading && !checking,
                     onClick = {
-                        if (trimmedName.isNotEmpty() &&
-                            packageName.isNotBlank() &&
-                            manager.modpackDirectoryExists(packageName, trimmedName)
-                        ) {
-                            duplicateName = true
-                        } else if (!ModpackShortcutHelper.hasShortcutPermission(context)) {
-                            showPermissionDialog = true
-                        } else {
-                            submit(withShortcut = true)
-                        }
+                        submit(withShortcut = true)
                     }
                 )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { submit(withShortcut = createShortcut) },
-                enabled = trimmedName.isNotEmpty()
+                onClick = { submit(withShortcut = false) },
+                enabled = trimmedName.isNotEmpty() && !iconLoading && !checking
             ) {
                 Text(stringResource(R.string.ok))
             }

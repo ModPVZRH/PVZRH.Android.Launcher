@@ -1,6 +1,7 @@
 package com.bepinex.android.ui.components
 
 import android.graphics.BitmapFactory
+import com.bepinex.android.imageSampleSize
 import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,15 +45,6 @@ internal fun rememberRemoteImage(url: String?, maxEdge: Int): ImageBitmap? {
         }
     }
     return bitmap
-}
-
-internal fun imageSampleSize(width: Int, height: Int, maxEdge: Int): Int {
-    var sample = 1
-    val edge = maxOf(width, height)
-    while (edge / sample / 2 >= maxEdge || (width.toLong() / sample) * (height / sample) > 3_000_000L) {
-        sample *= 2
-    }
-    return sample
 }
 
 private fun downloadImage(url: String, maxEdge: Int): ImageBitmap? {

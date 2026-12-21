@@ -1,6 +1,7 @@
 package com.bepinex.android.ui.navigation
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -32,7 +33,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
@@ -80,6 +83,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -104,14 +108,8 @@ private fun isProtectedModpackFile(modpackDirectory: File, target: File): Boolea
         canonicalTarget.parentFile?.canonicalFile == canonicalRoot
 }
 
-private val editableTextExtensions = setOf(
-    "cfg", "conf", "config", "ini", "json", "json5", "log", "lua", "txt",
-    "xml", "yaml", "yml", "toml", "properties", "md", "csv", "cs", "js",
-    "ts", "sh", "bat", "ps1"
-)
-
-private fun isEditableTextFile(file: File): Boolean =
-    file.isFile && file.extension.lowercase() in editableTextExtensions
+private fun editableModpackFile(root: File, target: File): File? =
+    resolveModpackFile(root, target)?.takeIf { isEditableTextFile(it) && !isProtectedModpackFile(root, it) }
 
 private fun isPluginsDll(modpackDirectory: File, target: File): Boolean {
     val canonicalRoot = runCatching { modpackDirectory.canonicalFile }.getOrNull() ?: return false
@@ -129,6 +127,8 @@ private fun deleteModpackFile(modpackDirectory: File, target: File): Boolean {
     if (isProtectedModpackFile(modpackDirectory, safeTarget)) return false
     return runCatching { safeTarget.delete() }.getOrDefault(false)
 }
+
+private fun String?.isDetailRoute() = this == NavRoutes.MODPACK_DETAIL || this == NavRoutes.MARKET_MOD_DETAIL
 
 private fun NavHostController.safePopBackStack(): Boolean {
     val currentState = currentBackStackEntry?.lifecycle?.currentState
@@ -480,11 +480,27 @@ fun BepInExNavHost(
     val currentRoute = navBackStackEntry?.destination?.route
 
     val showBottomBar = currentRoute == NavRoutes.MAIN
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(showBottomBar) {
+        if (!showBottomBar) focus.clearFocus(force = true)
+    }
 
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 4 })
 
     val marketListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val marketState = remember(marketListState) { MarketBrowseState(marketListState) }
+    // Read only the offline index while a neighboring tab is idle. Do not start
+    // a network refresh, request icons or compose the market on the game page.
+    val nearMarket by remember(pagerState) {
+        derivedStateOf { !pagerState.isScrollInProgress && abs(pagerState.settledPage - 2) == 1 }
+    }
+    if (nearMarket && showBottomBar && marketState.listing == null) {
+        val unknownAuthor = stringResource(R.string.market_unknown_author)
+        LaunchedEffect(marketState, language, unknownAuthor) {
+            delay(200)
+            marketState.prepareOffline(context, unknownAuthor)
+        }
+    }
     val configuration = LocalConfiguration.current
     val isTablet = configuration.screenWidthDp >= 600
     val density = LocalDensity.current
@@ -497,7 +513,16 @@ fun BepInExNavHost(
     )
     // Only the bar moves. Its animation must not resize both destinations on every frame.
     var railWidthPx by remember { mutableIntStateOf(0) }
-    val mainPageModifier = Modifier.fillMaxSize().padding(
+    // Keep visited tabs in the composition across detail routes. Only place them
+    // while MAIN is visible, including the interactive phase of a back gesture.
+    val mainVisibility = remember { mutableStateOf<State<Float>?>(null) }
+    val placeMain by remember { derivedStateOf { (mainVisibility.value?.value ?: 0f) > 0f } }
+    val mainPageModifier = Modifier.fillMaxSize().layout { measurable, constraints ->
+        val pager = measurable.measure(constraints)
+        layout(pager.width, pager.height) {
+            if (placeMain) pager.placeWithLayer(0, 0) { alpha = mainVisibility.value?.value ?: 0f }
+        }
+    }.padding(
         start = if (isTablet) with(density) { railWidthPx.toDp() } else 0.dp,
         bottom = if (isTablet) 0.dp else with(density) { bottomBarHeightPx.toDp() }
     )
@@ -553,353 +578,411 @@ fun BepInExNavHost(
             }
         }
     }
+    fun openDetail(route: String) {
+        if (navController.currentDestination?.route == NavRoutes.MAIN) {
+            navController.navigate(route) { launchSingleTop = true }
+        }
+    }
     val glassBackdrop = LocalBackdrop.current
     Scaffold(
         containerColor = glassContainerColor(MaterialTheme.colorScheme.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { _ ->
+        // Main pager — Games, Modpacks, Market, Settings.
+        // Landscape uses the side rail, so pages move vertically and
+        // the pager does not steal the lists' own vertical scroll.
+        @Composable
+        fun MainPage(page: Int) {
+            // Retain visited tabs. Warm just the adjacent local pack list once the
+            // game page is idle. The market page starts only on selection or swipe.
+            var visited by remember { mutableStateOf(false) }
+            if (!visited) {
+                if (page == 1 && !isScanning && selectedGame != null && showBottomBar) {
+                    LaunchedEffect(pagerState) {
+                        delay(400)
+                        if (pagerState.settledPage == 0 && !pagerState.isScrollInProgress) visited = true
+                    }
+                }
+                val visible by remember(pagerState, page) {
+                    derivedStateOf {
+                        val distance = page - pagerState.currentPage
+                        distance == 0 || page == pagerState.targetPage ||
+                            (abs(distance) == 1 && distance * pagerState.currentPageOffsetFraction > 0f)
+                    }
+                }
+                if (!visible) {
+                    Box(Modifier.fillMaxSize())
+                    return
+                }
+                SideEffect { visited = true }
+            }
+            when (page) {
+                0 -> GameScreen(
+                    detectedGames = detectedGames,
+                    selectedGame = selectedGame,
+                    isScanning = isScanning,
+                    isFrameworkReady = isFrameworkReady,
+                    isExtracting = isExtracting,
+                    extractionStatus = extractionStatus,
+                    extractionError = extractionError,
+                    activeModpackName = activeModpackName,
+                    activeModpackEnabledCount = if (activeModpackName != null)
+                        modpacks.find { it.name == activeModpackName }?.enabledModCount ?: 0 else 0,
+                    activeModpackModCount = if (activeModpackName != null)
+                        modpacks.find { it.name == activeModpackName }?.modCount ?: 0 else 0,
+                    onSelectGame = onSelectGame,
+                    onRescan = onRescan,
+                    onLaunch = {
+                        if (isSwitchingModpack) {
+                            android.widget.Toast.makeText(
+                                context,
+                                context.getString(R.string.launch_wait_modpack_switch),
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            onLaunch(activeModpackName)
+                        }
+                    },
+                    isSwitchingModpack = isSwitchingModpack,
+                    onManageSaves = {
+                        selectedGame?.let { game ->
+                            navController.navigate(NavRoutes.saveImport(game.packageName))
+                        }
+                    },
+                    onExportLogs = onExportLogs,
+                    onShowAnnouncement = onShowAnnouncement,
+                    showIncompleteBanner = showIncompleteBanner
+                )
+                1 -> {
+                    val packageName = selectedGame?.packageName ?: ""
+
+                    ModpackListScreen(
+                        packageName = packageName,
+                        targetGameLabel = selectedGame?.label ?: packageName,
+                        gameVersion = selectedGame?.versionName.orEmpty(),
+                        modpacks = modpacks,
+                        activeModpackName = activeModpackName,
+                        isSwitching = isSwitchingModpack,
+                        iconRefreshKey = modpackIconRefreshKey,
+                        onCreateModpack = { name, createShortcut, iconBitmap, gameVersion ->
+                            composeScope.launch {
+                                try {
+                                    val created = withContext(Dispatchers.IO) {
+                                        val pack = checkNotNull(modpackManager.createModpack(packageName, name, gameVersion))
+                                        modpackManager.updateMeta(packageName, pack.name, createShortcut)
+                                        if (iconBitmap != null) {
+                                            modpackManager.saveModpackIcon(packageName, pack.name, iconBitmap, "png")
+                                        }
+                                        pack
+                                    }
+                                    if (createShortcut) {
+                                        ModpackShortcutHelper.createShortcut(context, packageName, created.name, created.name)
+                                    }
+                                } catch (error: Exception) {
+                                    if (error is CancellationException) throw error
+                                    com.bepinex.android.BepInExLog.e("Cannot create modpack", error)
+                                    android.widget.Toast.makeText(context, R.string.runtime_operation_failed,
+                                        android.widget.Toast.LENGTH_LONG).show()
+                                } finally {
+                                    modpackRefreshKey++
+                                }
+                            }
+                        },
+                        onDeleteModpack = { name ->
+                            composeScope.launch {
+                                if (RuntimeCoordinator.delete(context, packageName, name)) {
+                                    modpacks = modpacks.filterNot { it.name == name }
+                                    modpackRefreshKey++
+                                }
+                            }
+                        },
+                        onEditModpack = { oldName, newName, createShortcut, iconBitmap, gameVersion ->
+                            composeScope.launch {
+                                try {
+                                    val normalizedName = modpackManager.normalizeModpackName(newName)
+                                    val existingShortcut = withContext(Dispatchers.IO) {
+                                        modpackManager.listModpacks(packageName)
+                                            .firstOrNull { it.name == oldName }?.createShortcut == true
+                                    }
+                                    val success = withContext(Dispatchers.IO) {
+                                        modpackManager.renameModpack(packageName, oldName, newName)
+                                    }
+                                    if (success) {
+                                        RuntimeCoordinator.onRenamed(context, packageName, oldName, normalizedName)
+                                        val shortcutShouldExist = createShortcut || existingShortcut
+                                        withContext(Dispatchers.IO) {
+                                            modpackManager.updateMeta(packageName, normalizedName,
+                                                shortcutShouldExist, gameVersion)
+                                            if (iconBitmap != null) {
+                                                val ext = if (iconBitmap.config == android.graphics.Bitmap.Config.RGB_565) "jpg" else "png"
+                                                modpackManager.saveModpackIcon(packageName, normalizedName, iconBitmap, ext)
+                                            }
+                                        }
+                                        if (createShortcut || (existingShortcut && oldName != normalizedName)) {
+                                            if (oldName != normalizedName) {
+                                                ModpackShortcutHelper.removeShortcut(context, packageName, oldName)
+                                            }
+                                            ModpackShortcutHelper.createShortcut(context, packageName, normalizedName, newName)
+                                        }
+                                        modpackRefreshKey++
+                                        modpackIconRefreshKey++
+                                    }
+                                } catch (error: Exception) {
+                                    if (error is CancellationException) throw error
+                                    com.bepinex.android.BepInExLog.e("Cannot edit modpack", error)
+                                    android.widget.Toast.makeText(context, context.getString(R.string.runtime_operation_failed),
+                                        android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        onSelectModpack = { name ->
+                            RuntimeCoordinator.requestSwitch(context, packageName, name)
+                        },
+                        onOpenModpack = { name ->
+                            openDetail(NavRoutes.modpackDetail(packageName, name))
+                        },
+                        onExportModpack = { name ->
+                            startModpackExport(packageName, name)
+                        },
+                        onImportModpack = { importModpackTrigger = true },
+                        onRefresh = {
+                            modpackRefreshKey++
+                            modpackIconRefreshKey++
+                        },
+                        onImportDownloadFiles = { files ->
+                            val game = selectedGame ?: return@ModpackListScreen
+                            if (importJob?.isActive == true) return@ModpackListScreen
+                            fun runDownloadImport() {
+                                if (importJob?.isActive == true) return
+                                importJob = composeScope.launch(Dispatchers.IO) {
+                                var importedCount = 0
+                                try {
+                                    files.forEach { file ->
+                                        val destination = modpackManager.importNameFromArchive(file.name)
+                                        val exists = destination.isNotEmpty() &&
+                                            modpackManager.modpackDirectoryExists(
+                                                game.packageName,
+                                                destination
+                                            )
+                                        val overwrite = if (exists) {
+                                            withContext(Dispatchers.Main) {
+                                                confirmOverwrite(destination)
+                                            }
+                                        } else {
+                                            false
+                                        }
+                                        if (exists && !overwrite) return@forEach
+                                        val imported = modpackManager.importModpack(
+                                            game.packageName,
+                                            file,
+                                            overwrite = overwrite
+                                        )
+                                        if (imported != null) importedCount++
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        modpackRefreshKey++
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            context.getString(
+                                                R.string.modpack_scan_downloads_imported,
+                                                importedCount,
+                                                files.size
+                                            ),
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                } catch (_: kotlinx.coroutines.CancellationException) {
+                                } catch (error: Exception) {
+                                    com.bepinex.android.BepInExLog.e("Download import failed", error)
+                                    withContext(Dispatchers.Main) {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            context.getString(R.string.import_failed),
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                } finally {
+                                    withContext(NonCancellable + Dispatchers.Main) {
+                                        importJob = null
+                                    }
+                                }
+                                }
+                            }
+                            composeScope.launch(Dispatchers.IO) {
+                                val mismatched = files.mapNotNull { file ->
+                                    val peeked = modpackManager.peekModpackInfo(file)
+                                        ?: return@mapNotNull null
+                                    peeked.takeUnless {
+                                        ModpackManager.isGameVersionCompatible(
+                                            it.gameVersion,
+                                            game.versionName
+                                        )
+                                    }
+                                }
+                                withContext(Dispatchers.Main) {
+                                    if (mismatched.isEmpty()) {
+                                        runDownloadImport()
+                                    } else {
+                                        versionMismatchPrompt = VersionMismatchPrompt(
+                                            message = context.getString(
+                                                R.string.modpack_game_version_mismatch_batch,
+                                                mismatched.size,
+                                                game.versionName
+                                            ),
+                                            onContinue = { runDownloadImport() }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+                2 -> {
+                    val active by remember(pagerState) {
+                        derivedStateOf { pagerState.currentPage == 2 || pagerState.targetPage == 2 }
+                    }
+                    MarketScreen(
+                        active = active,
+                        state = marketState,
+                        onModClick = { modId ->
+                            openDetail(NavRoutes.marketModDetail(modId))
+                        },
+                        gameVersion = selectedGame?.versionName.orEmpty()
+                    )
+                }
+                3 -> {
+                    val packageName = selectedGame?.packageName ?: ""
+                    val settingsContext = LocalContext.current
+                    var floatingLogInGame by remember {
+                        mutableStateOf(AppSettings.isFloatingLogInGameEnabled(settingsContext))
+                    }
+                    var floatingModMenu by remember {
+                        mutableStateOf(AppSettings.isFloatingModMenuEnabled(settingsContext))
+                    }
+                    var useUnstrippedLibUnity by remember {
+                        mutableStateOf(AppSettings.isUseUnstrippedLibUnity(settingsContext))
+                    }
+                    var disableTieredCompilation by remember {
+                        mutableStateOf(AppSettings.isTieredCompilationDisabled(settingsContext))
+                    }
+                    var dynamicColor by remember {
+                        mutableStateOf(AppSettings.isDynamicColorEnabled(settingsContext))
+                    }
+                    SettingsScreen(
+                        themeMode = themeMode,
+                        language = language,
+                        dynamicColor = dynamicColor,
+                        liquidGlass = liquidGlass,
+                        animationDisabled = animationDisabled,
+                        floatingLogInGame = floatingLogInGame,
+                        floatingModMenu = floatingModMenu,
+                        useUnstrippedLibUnity = useUnstrippedLibUnity,
+                        disableTieredCompilation = disableTieredCompilation,
+                        onNavigateToAbout = { navController.navigate(NavRoutes.ABOUT) },
+                        onThemeChanged = onThemeChanged,
+                        onLanguageChanged = onLanguageChanged,
+                        onDynamicColorChanged = { enabled ->
+                            AppSettings.setDynamicColorEnabled(settingsContext, enabled)
+                            dynamicColor = enabled
+                            onDynamicColorChanged(enabled)
+                        },
+                        onLiquidGlassChanged = onLiquidGlassChanged,
+                        onAnimationDisabledChanged = onAnimationDisabledChanged,
+                        onFloatingLogInGameChanged = { enabled ->
+                            AppSettings.setFloatingLogInGameEnabled(settingsContext, enabled)
+                            floatingLogInGame = enabled
+                        },
+                        onFloatingModMenuChanged = { enabled ->
+                            AppSettings.setFloatingModMenuEnabled(settingsContext, enabled)
+                            floatingModMenu = enabled
+                        },
+                        onUseUnstrippedLibUnityChanged = { enabled ->
+                            AppSettings.setUseUnstrippedLibUnity(settingsContext, enabled)
+                            useUnstrippedLibUnity = enabled
+                        },
+                        onDisableTieredCompilationChanged = { disabled ->
+                            AppSettings.setTieredCompilationDisabled(settingsContext, disabled)
+                            disableTieredCompilation = disabled
+                        },
+                        onClearBepInEx = { onClearBepInEx(packageName) },
+                        onClearDotnet = { onClearDotnet(packageName) },
+                        onClearLibUnity = { onClearLibUnity(packageName) },
+                        onCopyGameResources = { onCopyGameResources(packageName) },
+                        isLanguageIncompleteShown = AppSettings.isLanguageIncompleteShown(settingsContext),
+                        onLanguageIncompleteShown = { AppSettings.setLanguageIncompleteShown(settingsContext, true) },
+                        onReplayOnboarding = onReplayOnboarding
+                    )
+                }
+            }
+        }
+
+        if (isTablet) {
+            androidx.compose.foundation.pager.VerticalPager(
+                state = pagerState,
+                modifier = mainPageModifier,
+                beyondViewportPageCount = pagerState.pageCount - 1,
+                userScrollEnabled = false
+            ) { page -> MainPage(page) }
+        } else {
+            androidx.compose.foundation.pager.HorizontalPager(
+                state = pagerState,
+                modifier = mainPageModifier,
+                beyondViewportPageCount = pagerState.pageCount - 1
+            ) { page -> MainPage(page) }
+        }
+        if (!showBottomBar) {
+            // Shield the pager during a push, including transparent areas of the detail screen.
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope {
+                while (true) awaitPointerEvent()
+            } })
+        }
+
         val navContent: @Composable () -> Unit = {
         NavHost(
             navController = navController,
             startDestination = NavRoutes.MAIN,
             modifier = Modifier.fillMaxSize(),
             enterTransition = {
-                if (animationDisabled) EnterTransition.None
-                else slideInHorizontally(
-                    animationSpec = tween(300),
-                    initialOffsetX = { it }
-                ) + fadeIn(animationSpec = tween(200))
+                when {
+                    animationDisabled -> EnterTransition.None
+                    targetState.destination.route.isDetailRoute() ->
+                        slideInHorizontally(tween(240)) { it / 16 } + fadeIn(tween(160))
+                    else -> slideInHorizontally(tween(300)) { it } + fadeIn(tween(200))
+                }
             },
             exitTransition = {
-                if (animationDisabled) ExitTransition.None
-                else slideOutHorizontally(
-                    animationSpec = tween(300),
-                    targetOffsetX = { -it }
-                ) + fadeOut(animationSpec = tween(200))
+                when {
+                    animationDisabled -> ExitTransition.None
+                    targetState.destination.route.isDetailRoute() -> fadeOut(tween(150))
+                    else -> slideOutHorizontally(tween(300)) { -it } + fadeOut(tween(200))
+                }
             },
             popEnterTransition = {
-                if (animationDisabled) EnterTransition.None
-                else slideInHorizontally(
-                    animationSpec = tween(300),
-                    initialOffsetX = { -it }
-                ) + fadeIn(animationSpec = tween(200))
+                when {
+                    animationDisabled -> EnterTransition.None
+                    initialState.destination.route.isDetailRoute() -> fadeIn(tween(150))
+                    else -> slideInHorizontally(tween(300)) { -it } + fadeIn(tween(200))
+                }
             },
             popExitTransition = {
-                if (animationDisabled) ExitTransition.None
-                else slideOutHorizontally(
-                    animationSpec = tween(300),
-                    targetOffsetX = { it }
-                ) + fadeOut(animationSpec = tween(200))
+                when {
+                    animationDisabled -> ExitTransition.None
+                    initialState.destination.route.isDetailRoute() ->
+                        slideOutHorizontally(tween(240)) { it / 16 } + fadeOut(tween(160))
+                    else -> slideOutHorizontally(tween(300)) { it } + fadeOut(tween(200))
+                }
             }
         ) {
-                // Main pager — Games, Modpacks, Market, Settings.
-                // Landscape uses the side rail, so pages move vertically and
-                // the pager does not steal the lists' own vertical scroll.
-                @Composable
-                fun MainPage(page: Int) {
-                        when (page) {
-                            0 -> GameScreen(
-                                detectedGames = detectedGames,
-                                selectedGame = selectedGame,
-                                isScanning = isScanning,
-                                isFrameworkReady = isFrameworkReady,
-                                isExtracting = isExtracting,
-                                extractionStatus = extractionStatus,
-                                extractionError = extractionError,
-                                activeModpackName = activeModpackName,
-                                activeModpackEnabledCount = if (activeModpackName != null)
-                                    modpacks.find { it.name == activeModpackName }?.enabledModCount ?: 0 else 0,
-                                activeModpackModCount = if (activeModpackName != null)
-                                    modpacks.find { it.name == activeModpackName }?.modCount ?: 0 else 0,
-                                onSelectGame = onSelectGame,
-                                onRescan = onRescan,
-                                onLaunch = {
-                                    if (isSwitchingModpack) {
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            context.getString(R.string.launch_wait_modpack_switch),
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
-                                    } else {
-                                        onLaunch(activeModpackName)
-                                    }
-                                },
-                                isSwitchingModpack = isSwitchingModpack,
-                                onManageSaves = {
-                                    selectedGame?.let { game ->
-                                        navController.navigate(NavRoutes.saveImport(game.packageName))
-                                    }
-                                },
-                                onExportLogs = onExportLogs,
-                                onShowAnnouncement = onShowAnnouncement,
-                                showIncompleteBanner = showIncompleteBanner
-                            )
-                            1 -> {
-                                val packageName = selectedGame?.packageName ?: ""
-
-                                ModpackListScreen(
-                                    packageName = packageName,
-                                    targetGameLabel = selectedGame?.label ?: packageName,
-                                    gameVersion = selectedGame?.versionName.orEmpty(),
-                                    modpacks = modpacks,
-                                    activeModpackName = activeModpackName,
-                                    isSwitching = isSwitchingModpack,
-                                    iconRefreshKey = modpackIconRefreshKey,
-                                    onCreateModpack = { name, createShortcut, iconBitmap, gameVersion ->
-                                        val created = modpackManager.createModpack(
-                                            packageName,
-                                            name,
-                                            gameVersion
-                                        )
-                                        if (created != null) {
-                                            modpackManager.updateMeta(packageName, created.name, createShortcut)
-                                            if (iconBitmap != null) {
-                                                modpackManager.saveModpackIcon(packageName, created.name, iconBitmap, "png")
-                                            }
-                                            if (createShortcut) {
-                                                ModpackShortcutHelper.createShortcut(context, packageName, created.name, created.name)
-                                            }
-                                        }
-                                        modpackRefreshKey++
-                                    },
-                                    onDeleteModpack = { name ->
-                                        composeScope.launch {
-                                            if (RuntimeCoordinator.delete(context, packageName, name)) {
-                                                modpacks = modpacks.filterNot { it.name == name }
-                                                modpackRefreshKey++
-                                            }
-                                        }
-                                    },
-                                    onEditModpack = { oldName, newName, createShortcut, iconBitmap, gameVersion ->
-                                        composeScope.launch {
-                                            try {
-                                                val normalizedName = modpackManager.normalizeModpackName(newName)
-                                                val existingShortcut = withContext(Dispatchers.IO) {
-                                                    modpackManager.listModpacks(packageName)
-                                                        .firstOrNull { it.name == oldName }?.createShortcut == true
-                                                }
-                                                val success = withContext(Dispatchers.IO) {
-                                                    modpackManager.renameModpack(packageName, oldName, newName)
-                                                }
-                                                if (success) {
-                                                    RuntimeCoordinator.onRenamed(context, packageName, oldName, normalizedName)
-                                                    val shortcutShouldExist = createShortcut || existingShortcut
-                                                    withContext(Dispatchers.IO) {
-                                                        modpackManager.updateMeta(packageName, normalizedName,
-                                                            shortcutShouldExist, gameVersion)
-                                                        if (iconBitmap != null) {
-                                                            val ext = if (iconBitmap.config == android.graphics.Bitmap.Config.RGB_565) "jpg" else "png"
-                                                            modpackManager.saveModpackIcon(packageName, normalizedName, iconBitmap, ext)
-                                                        }
-                                                    }
-                                                    if (createShortcut || (existingShortcut && oldName != normalizedName)) {
-                                                        if (oldName != normalizedName) {
-                                                            ModpackShortcutHelper.removeShortcut(context, packageName, oldName)
-                                                        }
-                                                        ModpackShortcutHelper.createShortcut(context, packageName, normalizedName, newName)
-                                                    }
-                                                    modpackRefreshKey++
-                                                    modpackIconRefreshKey++
-                                                }
-                                            } catch (error: Exception) {
-                                                if (error is CancellationException) throw error
-                                                com.bepinex.android.BepInExLog.e("Cannot edit modpack", error)
-                                                android.widget.Toast.makeText(context, context.getString(R.string.runtime_operation_failed),
-                                                    android.widget.Toast.LENGTH_LONG).show()
-                                            }
-                                        }
-                                    },
-                                    onSelectModpack = { name ->
-                                        RuntimeCoordinator.requestSwitch(context, packageName, name)
-                                    },
-                                    onOpenModpack = { name ->
-                                        navController.navigate(NavRoutes.modpackDetail(packageName, name))
-                                    },
-                                    onExportModpack = { name ->
-                                        startModpackExport(packageName, name)
-                                    },
-                                    onImportModpack = { importModpackTrigger = true },
-                                    onRefresh = {
-                                        modpackRefreshKey++
-                                        modpackIconRefreshKey++
-                                    },
-                                    onImportDownloadFiles = { files ->
-                                        val game = selectedGame ?: return@ModpackListScreen
-                                        if (importJob?.isActive == true) return@ModpackListScreen
-                                        fun runDownloadImport() {
-                                            if (importJob?.isActive == true) return
-                                            importJob = composeScope.launch(Dispatchers.IO) {
-                                            var importedCount = 0
-                                            try {
-                                                files.forEach { file ->
-                                                    val destination = modpackManager.importNameFromArchive(file.name)
-                                                    val exists = destination.isNotEmpty() &&
-                                                        modpackManager.modpackDirectoryExists(
-                                                            game.packageName,
-                                                            destination
-                                                        )
-                                                    val overwrite = if (exists) {
-                                                        withContext(Dispatchers.Main) {
-                                                            confirmOverwrite(destination)
-                                                        }
-                                                    } else {
-                                                        false
-                                                    }
-                                                    if (exists && !overwrite) return@forEach
-                                                    val imported = modpackManager.importModpack(
-                                                        game.packageName,
-                                                        file,
-                                                        overwrite = overwrite
-                                                    )
-                                                    if (imported != null) importedCount++
-                                                }
-                                                withContext(Dispatchers.Main) {
-                                                    modpackRefreshKey++
-                                                    android.widget.Toast.makeText(
-                                                        context,
-                                                        context.getString(
-                                                            R.string.modpack_scan_downloads_imported,
-                                                            importedCount,
-                                                            files.size
-                                                        ),
-                                                        android.widget.Toast.LENGTH_SHORT
-                                                    ).show()
-                                                }
-                                            } catch (_: kotlinx.coroutines.CancellationException) {
-                                            } catch (error: Exception) {
-                                                com.bepinex.android.BepInExLog.e("Download import failed", error)
-                                                withContext(Dispatchers.Main) {
-                                                    android.widget.Toast.makeText(
-                                                        context,
-                                                        context.getString(R.string.import_failed),
-                                                        android.widget.Toast.LENGTH_SHORT
-                                                    ).show()
-                                                }
-                                            } finally {
-                                                withContext(NonCancellable + Dispatchers.Main) {
-                                                    importJob = null
-                                                }
-                                            }
-                                            }
-                                        }
-                                        composeScope.launch(Dispatchers.IO) {
-                                            val mismatched = files.mapNotNull { file ->
-                                                val peeked = modpackManager.peekModpackInfo(file)
-                                                    ?: return@mapNotNull null
-                                                peeked.takeUnless {
-                                                    ModpackManager.isGameVersionCompatible(
-                                                        it.gameVersion,
-                                                        game.versionName
-                                                    )
-                                                }
-                                            }
-                                            withContext(Dispatchers.Main) {
-                                                if (mismatched.isEmpty()) {
-                                                    runDownloadImport()
-                                                } else {
-                                                    versionMismatchPrompt = VersionMismatchPrompt(
-                                                        message = context.getString(
-                                                            R.string.modpack_game_version_mismatch_batch,
-                                                            mismatched.size,
-                                                            game.versionName
-                                                        ),
-                                                        onContinue = { runDownloadImport() }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                            2 -> {
-                                MarketScreen(
-                                    state = marketState,
-                                    onModClick = { modId ->
-                                        navController.navigate(NavRoutes.marketModDetail(modId))
-                                    },
-                                    gameVersion = selectedGame?.versionName.orEmpty()
-                                )
-                            }
-                            3 -> {
-                                val packageName = selectedGame?.packageName ?: ""
-                                val settingsContext = LocalContext.current
-                                var floatingLogInGame by remember {
-                                    mutableStateOf(AppSettings.isFloatingLogInGameEnabled(settingsContext))
-                                }
-                                var floatingModMenu by remember {
-                                    mutableStateOf(AppSettings.isFloatingModMenuEnabled(settingsContext))
-                                }
-                                var useUnstrippedLibUnity by remember {
-                                    mutableStateOf(AppSettings.isUseUnstrippedLibUnity(settingsContext))
-                                }
-                                var disableTieredCompilation by remember {
-                                    mutableStateOf(AppSettings.isTieredCompilationDisabled(settingsContext))
-                                }
-                                var dynamicColor by remember {
-                                    mutableStateOf(AppSettings.isDynamicColorEnabled(settingsContext))
-                                }
-                                SettingsScreen(
-                                    themeMode = themeMode,
-                                    language = language,
-                                    dynamicColor = dynamicColor,
-                                    liquidGlass = liquidGlass,
-                                    animationDisabled = animationDisabled,
-                                    floatingLogInGame = floatingLogInGame,
-                                    floatingModMenu = floatingModMenu,
-                                    useUnstrippedLibUnity = useUnstrippedLibUnity,
-                                    disableTieredCompilation = disableTieredCompilation,
-                                    onNavigateToAbout = { navController.navigate(NavRoutes.ABOUT) },
-                                    onThemeChanged = onThemeChanged,
-                                    onLanguageChanged = onLanguageChanged,
-                                    onDynamicColorChanged = { enabled ->
-                                        AppSettings.setDynamicColorEnabled(settingsContext, enabled)
-                                        dynamicColor = enabled
-                                        onDynamicColorChanged(enabled)
-                                    },
-                                    onLiquidGlassChanged = onLiquidGlassChanged,
-                                    onAnimationDisabledChanged = onAnimationDisabledChanged,
-                                    onFloatingLogInGameChanged = { enabled ->
-                                        AppSettings.setFloatingLogInGameEnabled(settingsContext, enabled)
-                                        floatingLogInGame = enabled
-                                    },
-                                    onFloatingModMenuChanged = { enabled ->
-                                        AppSettings.setFloatingModMenuEnabled(settingsContext, enabled)
-                                        floatingModMenu = enabled
-                                    },
-                                    onUseUnstrippedLibUnityChanged = { enabled ->
-                                        AppSettings.setUseUnstrippedLibUnity(settingsContext, enabled)
-                                        useUnstrippedLibUnity = enabled
-                                    },
-                                    onDisableTieredCompilationChanged = { disabled ->
-                                        AppSettings.setTieredCompilationDisabled(settingsContext, disabled)
-                                        disableTieredCompilation = disabled
-                                    },
-                                    onClearBepInEx = { onClearBepInEx(packageName) },
-                                    onClearDotnet = { onClearDotnet(packageName) },
-                                    onClearLibUnity = { onClearLibUnity(packageName) },
-                                    onCopyGameResources = { onCopyGameResources(packageName) },
-                                    isLanguageIncompleteShown = AppSettings.isLanguageIncompleteShown(settingsContext),
-                                    onLanguageIncompleteShown = { AppSettings.setLanguageIncompleteShown(settingsContext, true) },
-                                    onReplayOnboarding = onReplayOnboarding
-                                )
-                            }
-                        }
-                    }
                 composable(route = NavRoutes.MAIN) {
-                    if (isTablet) {
-                        androidx.compose.foundation.pager.VerticalPager(
-                            state = pagerState,
-                            modifier = mainPageModifier,
-                            beyondViewportPageCount = 0,
-                            userScrollEnabled = false
-                        ) { page -> MainPage(page) }
-                    } else {
-                        androidx.compose.foundation.pager.HorizontalPager(
-                            state = pagerState,
-                            modifier = mainPageModifier,
-                            beyondViewportPageCount = 0
-                        ) { page -> MainPage(page) }
+                    val visibility = transition.animateFloat(
+                        transitionSpec = { if (animationDisabled) snap() else tween(150) },
+                        label = "mainVisibility"
+                    ) { state -> if (state == EnterExitState.Visible) 1f else 0f }
+                    DisposableEffect(visibility) {
+                        mainVisibility.value = visibility
+                        onDispose { if (mainVisibility.value === visibility) mainVisibility.value = null }
                     }
+                    Box(Modifier.fillMaxSize())
                 }
 
                 // Modpack detail
@@ -914,7 +997,7 @@ fun BepInExNavHost(
                     val modpackName = backStackEntry.arguments?.getString("modpackName") ?: return@composable
 
                     var details by remember(packageName, modpackName) {
-                        mutableStateOf(ModpackDetails(emptyList(), emptyList()))
+                        mutableStateOf(ModpackRows(ModpackDetails(emptyList(), emptyList())))
                     }
                     var loading by remember(packageName, modpackName) { mutableStateOf(true) }
                     var loadFailed by remember(packageName, modpackName) { mutableStateOf(false) }
@@ -926,7 +1009,9 @@ fun BepInExNavHost(
                         try {
                             // Overlap disk work with the animation. Do not compose a large list mid-slide.
                             val loaded = modpackLock.withLock {
-                                withContext(Dispatchers.IO) { modpackManager.loadDetails(packageName, modpackName) }
+                                withContext(Dispatchers.IO) {
+                                    ModpackRows(modpackManager.loadDetails(packageName, modpackName))
+                                }
                             }
                             backStackEntry.lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
                             if (navController.currentBackStackEntry === backStackEntry) details = loaded
@@ -949,7 +1034,7 @@ fun BepInExNavHost(
                                     val previous = details
                                     val (meta, next) = withContext(NonCancellable + Dispatchers.IO) {
                                         val saved = checkNotNull(operation()) { "Modpack metadata update failed" }
-                                        saved.meta to saved.applyTo(previous)
+                                        saved.meta to saved.applyTo(previous.details)?.let(::ModpackRows)
                                     }
                                     modpacks = modpacks.map {
                                         if (it.name == modpackName && it.packageName == packageName) meta else it
@@ -994,8 +1079,7 @@ fun BepInExNavHost(
                     ModpackDetailScreen(
                         packageName = packageName,
                         modpackName = modpackName,
-                        mods = details.mods,
-                        configFiles = details.configFiles,
+                        rows = details,
                         isLoading = loading || updating,
                         loadFailed = loadFailed,
                         onRetry = { modpackRefreshKey++ },
@@ -1025,7 +1109,7 @@ fun BepInExNavHost(
                             }
                         },
                         onOpenConfig = { configFile ->
-                            navController.navigate(NavRoutes.configEditor(configFile.absolutePath))
+                            navController.navigate(NavRoutes.configEditor(packageName, modpackName, configFile.absolutePath))
                         },
                         onViewLog = {
                             navController.navigate(NavRoutes.logViewer(packageName, modpackName))
@@ -1077,25 +1161,21 @@ fun BepInExNavHost(
 
                     ModFileBrowserScreen(
                         rootDirectory = modpackDirectory,
-                        onNavigateBack = { navController.safePopBackStack() },
+                        onNavigateBack = navController.rememberDetailBack(backStackEntry),
                         onFileClick = { file ->
-                            val safeFile = resolveModpackFile(modpackDirectory, file)
-                            if (safeFile != null &&
-                                !isProtectedModpackFile(modpackDirectory, safeFile) &&
-                                isEditableTextFile(safeFile)
-                            ) {
-                                navController.navigate(NavRoutes.configEditor(safeFile.absolutePath)) {
-                                    launchSingleTop = true
-                                }
+                            navController.navigate(NavRoutes.configEditor(packageName, modpackName, file.absolutePath)) {
+                                launchSingleTop = true
                             }
                         },
                         onDeleteFile = { file ->
-                            val deletedPluginDll = isPluginsDll(modpackDirectory, file)
-                            deleteModpackFile(modpackDirectory, file).also { deleted ->
-                                if (deleted && deletedPluginDll) {
-                                    modpackRefreshKey++
+                            val (deleted, plugin) = withContext(NonCancellable + Dispatchers.IO) {
+                                modpackLock.withLock {
+                                    val dll = isPluginsDll(modpackDirectory, file)
+                                    deleteModpackFile(modpackDirectory, file) to dll
                                 }
                             }
+                            if (deleted && plugin) modpackRefreshKey++
+                            deleted
                         }
                     )
                 }
@@ -1158,26 +1238,25 @@ fun BepInExNavHost(
                 // Config Editor
                 composable(
                     route = NavRoutes.CONFIG_EDITOR,
-                    arguments = listOf(navArgument("filePath") { type = NavType.StringType })
+                    arguments = listOf(
+                        navArgument("packageName") { type = NavType.StringType },
+                        navArgument("modpackName") { type = NavType.StringType },
+                        navArgument("filePath") { type = NavType.StringType }
+                    )
                 ) { backStackEntry ->
-                    val encodedPath = backStackEntry.arguments?.getString("filePath") ?: return@composable
-                    val filePath = java.net.URLDecoder.decode(encodedPath, "UTF-8")
-                    val file = java.io.File(filePath)
+                    val packageName = backStackEntry.arguments?.getString("packageName") ?: return@composable
+                    val modpackName = backStackEntry.arguments?.getString("modpackName") ?: return@composable
+                    val file = File(backStackEntry.arguments?.getString("filePath") ?: return@composable)
+                    val root = BepInExPaths.getModpackDir(packageName, modpackName)
 
                     val wordWrap = AppSettings.isViewerWordWrapEnabled(context)
                     val showLineNumbers = AppSettings.isViewerLineNumbersEnabled(context)
 
                     TextViewerScreen(
                         file = file,
-                        onNavigateBack = { navController.safePopBackStack() },
-                        onSave = { f, content ->
-                            val success = runCatching {
-                                f.writeText(content)
-                            }.isSuccess
-                            success.also {
-                                if (success) navController.safePopBackStack()
-                            }
-                        },
+                        resolveFile = { editableModpackFile(root, it) },
+                        onNavigateBack = navController.rememberDetailBack(backStackEntry),
+                        onSave = { target, content -> target.writeText(content) },
                         onSettingsClick = { navController.navigate(NavRoutes.VIEWER_SETTINGS) },
                         wordWrap = wordWrap,
                         showLineNumbers = showLineNumbers

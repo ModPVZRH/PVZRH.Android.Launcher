@@ -28,6 +28,8 @@ import com.bepinex.android.ui.components.SyntaxLanguage
 import com.bepinex.android.ui.components.syntaxLanguageFor
 import com.bepinex.android.ui.components.syntaxLanguageLabel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -45,11 +47,14 @@ end
 fun TextViewerScreen(
     file: File,
     onNavigateBack: () -> Unit,
-    onSave: ((File, String) -> Boolean)? = null,
+    resolveFile: (File) -> File? = { it },
+    onSave: ((File, String) -> Unit)? = null,
     onSettingsClick: () -> Unit = {},
     wordWrap: Boolean = true,
     showLineNumbers: Boolean = true
 ) {
+    val scope = rememberCoroutineScope()
+    var saving by remember(file) { mutableStateOf(false) }
     var initialContent by remember(file) { mutableStateOf("") }
     var truncated by remember(file) { mutableStateOf(false) }
     var fileLength by remember(file) { mutableStateOf(0L) }
@@ -64,7 +69,7 @@ fun TextViewerScreen(
 
     LaunchedEffect(file) {
         val result = withContext(Dispatchers.IO) {
-            runCatching { BoundedTextFile.read(file) }
+            runCatching { BoundedTextFile.read(checkNotNull(resolveFile(file))) }
         }
         result.onSuccess { snapshot ->
             initialContent = snapshot.text
@@ -84,7 +89,8 @@ fun TextViewerScreen(
     }
 
     fun requestDismiss() {
-        if (hasChanges && onSave != null) showDiscardDialog = true else onNavigateBack()
+        if (saving) return
+        if (hasChanges) showDiscardDialog = true else onNavigateBack()
     }
 
     BackHandler(enabled = !showDiscardDialog, onBack = ::requestDismiss)
@@ -128,16 +134,23 @@ fun TextViewerScreen(
                     if (canEdit) {
                         IconButton(
                             onClick = {
-                                if (truncated) return@IconButton
-                                val saved = runCatching { onSave(file, textFieldValue.text) }.getOrDefault(false)
-                                if (saved) {
-                                    saveFailed = false
-                                    keyboardController?.hide()
-                                } else {
-                                    saveFailed = true
+                                if (saving || truncated) return@IconButton
+                                val content = textFieldValue.text
+                                saving = true
+                                scope.launch {
+                                    val saved = withContext(Dispatchers.IO + NonCancellable) {
+                                        runCatching { onSave(checkNotNull(resolveFile(file)), content) }.isSuccess
+                                    }
+                                    saving = false
+                                    saveFailed = !saved
+                                    if (saved) {
+                                        initialContent = content
+                                        keyboardController?.hide()
+                                        onNavigateBack()
+                                    }
                                 }
                             },
-                            enabled = hasChanges
+                            enabled = hasChanges && !saving
                         ) {
                             Icon(
                                 Icons.Filled.Save,
@@ -147,7 +160,7 @@ fun TextViewerScreen(
                             )
                         }
                     }
-                    IconButton(onClick = onSettingsClick) {
+                    IconButton(onClick = onSettingsClick, enabled = !saving) {
                         Icon(Icons.Filled.Settings, stringResource(R.string.viewer_settings))
                     }
                 },
@@ -213,7 +226,7 @@ fun TextViewerScreen(
                         extension = file.extension,
                         wordWrap = wordWrap && !truncated,
                         showLineNumbers = showLineNumbers && !truncated,
-                        readOnly = !canEdit,
+                        readOnly = !canEdit || saving,
                         placeholder = stringResource(R.string.viewer_empty),
                         modifier = Modifier
                             .fillMaxWidth()

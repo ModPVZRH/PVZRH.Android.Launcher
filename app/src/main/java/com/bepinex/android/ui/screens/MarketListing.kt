@@ -132,7 +132,8 @@ internal suspend fun marketListing(
         }
         mod.id to entry
     }
-    if (keepOrder && old != null) {
+    // Malformed refreshes can contain the same ID twice and drop an older row.
+    if (keepOrder && old != null && index.size == old.index.size) {
         return MarketListing(mods, query, index, old.rows.map { index.getValue(it.id) },
             old.featured.map { index.getValue(it.id) }, old.authors)
     }

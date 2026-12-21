@@ -111,6 +111,7 @@ import java.util.TimeZone
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MarketScreen(
+    active: Boolean,
     state: MarketBrowseState,
     onModClick: (String) -> Unit,
     gameVersion: String = ""
@@ -123,6 +124,7 @@ internal fun MarketScreen(
     var categories by state::categories
     var tags by state::tags
     var isRefreshing by remember { mutableStateOf(false) }
+    var loadingCatalog by remember { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -140,7 +142,8 @@ internal fun MarketScreen(
     }
 
     suspend fun loadMods(forceRefresh: Boolean) {
-        if (isRefreshing) return
+        if (loadingCatalog) return
+        loadingCatalog = true
         isRefreshing = forceRefresh
         loadFailed = false
         try {
@@ -163,27 +166,39 @@ internal fun MarketScreen(
             categories = result.second
             tags = result.third
             loadFailed = result.first == null
+            if (!loadFailed) state.lastLoad = MarketApi.cacheTime()
             if (forceRefresh && loadFailed) {
                 android.widget.Toast.makeText(context, R.string.market_error, android.widget.Toast.LENGTH_SHORT).show()
             }
         } finally {
+            loadingCatalog = false
             isRefreshing = false
         }
     }
 
-    LaunchedEffect(state) { loadMods(forceRefresh = false) }
+    LaunchedEffect(state, active) {
+        val lastLoad = state.lastLoad
+        if (active && (lastLoad == null || !MarketApi.isCacheFresh(lastLoad))) {
+            // The retained page owns the request even if the user immediately switches tabs.
+            scope.launch { loadMods(forceRefresh = false) }
+        }
+    }
     val query = MarketQuery(
         searchQuery.trim(), filter, sort, selectedAuthor, selectedCategoryId, selectedTagId,
         preferChinese, stringResource(R.string.market_unknown_author), remember { TimeZone.getDefault().id }
     )
-    LaunchedEffect(catalog, query, state) {
+    LaunchedEffect(catalog, query, state, active) {
+        if (!active) return@LaunchedEffect
         val source = catalog ?: return@LaunchedEffect
         val previous = state.listing
         if (previous?.source === source && previous.query == query) return@LaunchedEffect
         val next = withContext(Dispatchers.Default) { marketListing(source, query, previous) }
         if (MarketApi.cachedMods() === source) state.listing = next
     }
-    val listing = state.listing
+    // A restored search must not briefly show the default offline listing.
+    var hasShownResults by remember { mutableStateOf(false) }
+    val listing = state.listing?.takeIf { hasShownResults || it.query == query }
+    if (listing != null && !hasShownResults) androidx.compose.runtime.SideEffect { hasShownResults = true }
     val isLoading = listing == null && !loadFailed
     val shown = listing?.query ?: query
     val showingAuthorDirectory = shown.authorsOnly
@@ -194,7 +209,7 @@ internal fun MarketScreen(
     val glass = LocalLiquidGlass.current
     val contentBackdrop = if (glass) rememberLayerBackdrop() else null
     val refractBackdrop = contentBackdrop?.let { rememberCombinedBackdrop(LocalBackdrop.current ?: it, it) }
-    val showMarketBars = !(isLoading) && !(loadFailed && mods.isEmpty())
+    val showMarketBars = !isLoading && !(loadFailed && mods.isEmpty())
     val marketBars: @Composable () -> Unit = {
         MarketFilterBar(
             filter = filter,
@@ -341,7 +356,7 @@ internal fun MarketScreen(
             when {
                 isLoading -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                        if (active) CircularProgressIndicator()
                     }
                 }
                 loadFailed && mods.isEmpty() -> {
@@ -467,6 +482,15 @@ internal fun MarketScreen(
 }
 
 internal class MarketBrowseState(val listState: LazyListState) {
+    suspend fun prepareOffline(context: android.content.Context, unknownAuthor: String) {
+        val query = MarketQuery(chinese = AppSettings.isChineseUi(context), unknownAuthor = unknownAuthor)
+        withContext(Dispatchers.IO) { MarketApi.primeCache(context) }
+        val source = MarketApi.cachedMods() ?: return
+        val ready = withContext(Dispatchers.Default) { marketListing(source, query, null) }
+        if (listing == null && source === MarketApi.cachedMods()) listing = ready
+    }
+
+    var lastLoad: Long? = null
     var listing by mutableStateOf<MarketListing?>(null)
     var categories by mutableStateOf(MarketApi.cachedCategories().orEmpty())
     var tags by mutableStateOf(MarketApi.cachedTags().orEmpty())

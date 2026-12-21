@@ -57,6 +57,13 @@ class MarketListingTest {
         assertEquals("b", selected.rows.single().id)
     }
 
+    @Test fun repeatedIdInARefreshCannotReuseAnAbsentRow() = runBlocking {
+        val first = sample("a")
+        val current = marketListing(listOf(first, sample("b")), MarketQuery(), null)
+        val next = marketListing(listOf(first, first), MarketQuery(), current)
+        assertEquals(listOf("a"), next.rows.map { it.id })
+    }
+
     @Test fun parsedLongDescriptionIsReusable() {
         val input = ("## Heading\n\nParagraph [link](https://example.org)\n\n").repeat(12)
         val doc = MarkdownDocument.parse(input)
