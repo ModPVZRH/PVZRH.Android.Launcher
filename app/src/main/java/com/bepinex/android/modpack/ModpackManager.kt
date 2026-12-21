@@ -858,7 +858,7 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
     internal fun activeRuntimeModpack(packageName: String, fallback: String?): String? =
         runtimeStore(packageName).locked { owner(fallback) }
 
-    internal fun switchRuntimeBlocking(packageName: String, from: String?, to: String?, sessionId: String? = null) {
+    internal fun switchRuntimeBlocking(packageName: String, from: String?, to: String?, sessionId: String? = null): DeploymentStats {
         fun deploy() = runtimeStore(packageName).locked {
             val disabled = validateTarget(packageName, to)
             val plugin = File(gameRoot(packageName), "launcher/${FileExtractor.ASSET_LAUNCHER_UI}")
@@ -866,7 +866,7 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
             apply(to, from, disabled, plugin, sessionId)
         }
         // Bootstrap already holds the lease for the life of this process.
-        if (sessionId != null) deploy() else RuntimeLease.acquire(gameRoot(packageName)).use { deploy() }
+        return if (sessionId != null) deploy() else RuntimeLease.acquire(gameRoot(packageName)).use { deploy() }
     }
 
     internal fun persistRuntimeState(packageName: String, modpackName: String?, sessionId: String? = null) {

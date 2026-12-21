@@ -1,5 +1,8 @@
 package com.bepinex.android.modpack
 
+import com.bepinex.android.hex
+import com.bepinex.android.sha256
+import java.security.MessageDigest
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.Properties
@@ -40,6 +43,10 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
         if (actual != expectedOwner) return
         if (!marker.isFile && !File(runtime, "config").isDirectory) return
         val destination = stateRoot(actual)
+        DirectoryTransaction(destination).recover()
+        val signature = state?.getProperty("session")?.let { saveSignature() }
+        if (signature != null && signature == state.getProperty("savedContent") &&
+            File(destination, "config").isDirectory) return
         DirectoryTransaction(destination).replace(setOf("config", "logs")) { staged ->
             copy(File(runtime, "config"), File(staged, "config"))
             directory(File(staged, "config"))
@@ -47,31 +54,54 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
             copy(File(runtime, "logs"), File(staged, "logs"))
             copy(File(runtime, "LogOutput.log"), File(staged, "logs/LogOutput.log"))
         }
+        if (signature != null) {
+            state.setProperty("savedContent", signature)
+            writeProperties(marker, state)
+        }
+    }
+
+    private fun saveSignature(): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        for (name in listOf("config", "logs", "LogOutput.log")) {
+            File(runtime, name).walkTopDown().onFail { _, error -> throw error }
+                .filter { it.isFile }.sortedBy { it.path }.forEach { file ->
+                    hash.update(file.relativeTo(runtime).invariantSeparatorsPath.toByteArray())
+                    hash.update(0)
+                    hash.update(file.sha256(buffer).toByteArray())
+                }
+        }
+        return hash.digest().hex()
     }
 
     @JvmOverloads
     fun apply(target: String?, fallbackOwner: String?, disabled: Set<String>, plugin: File,
-              sessionId: String? = null) {
+              sessionId: String? = null): DeploymentStats {
         val previous = owner(fallbackOwner)
         val source = stateRoot(target)
         require(target == null || File(source, "modpack.json").isFile) { "Modpack is missing: $target" }
         DirectoryTransaction(source).recover()
+        val beforeSave = System.nanoTime()
         save(previous)
-        val oldExtras = if (marker.isFile) readExtras(readProperties(marker))
+        val beforeVerification = System.nanoTime()
+        val state = if (marker.isFile) readProperties(marker) else null
+        val plugins = PluginDeployment(if (target == null) null else File(source, "plugins"), disabled, plugin)
+        val reuse = previous == target && plugins.matches(File(runtime, "plugins"), state?.getProperty("plugins.sha256"))
+        val fingerprint = plugins.fingerprint
+        val verified = System.nanoTime()
+        val oldExtras = if (state != null) readExtras(state)
             else if (previous != null) extras(stateRoot(previous)) else emptySet()
         val newExtras = if (target == null) emptySet() else extras(source)
         val extraRoots = (oldExtras + newExtras).map { it.substringBefore('/') }.toSet()
-        val entries = linkedSetOf("plugins", "config", "logs", "LogOutput.log", STATE_FILE).apply {
+        val entries = linkedSetOf("config", "logs", "LogOutput.log", STATE_FILE).apply {
+            if (!reuse) add("plugins")
             addAll(extraRoots)
         }
         DirectoryTransaction(runtime).replace(entries) { staged ->
             copy(File(source, "config"), File(staged, "config"))
             directory(File(staged, "config"))
             directory(File(staged, "logs"))
-            if (target != null) copy(File(source, "plugins"), File(staged, "plugins"))
-            directory(File(staged, "plugins"))
-            disabled.forEach { remove(safeChild(File(staged, "plugins"), it)) }
-            copy(plugin, File(staged, "plugins/${plugin.name}"))
+            if (!reuse) plugins.install(File(staged, "plugins"))
             extraRoots.forEach { copy(File(runtime, it), File(staged, it)) }
             oldExtras.forEach { remove(safeChild(staged, it)) }
             newExtras.forEach { relative ->
@@ -85,11 +115,14 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
             }
             writeProperties(File(staged, STATE_FILE), Properties().apply {
                 setProperty("owner", target.orEmpty())
+                setProperty("plugins.sha256", fingerprint)
                 if (sessionId != null) setProperty("session", sessionId)
                 setProperty("extra.count", newExtras.size.toString())
                 newExtras.forEachIndexed { index, path -> setProperty("extra.$index", path) }
             })
         }
+        return DeploymentStats(reuse, plugins.copiedFiles, plugins.copiedBytes,
+            beforeVerification - beforeSave, verified - beforeVerification)
     }
 
     fun renameOwner(old: String, new: String) {

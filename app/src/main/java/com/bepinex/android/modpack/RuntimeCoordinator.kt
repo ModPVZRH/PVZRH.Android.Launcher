@@ -2,6 +2,7 @@ package com.bepinex.android.modpack
 
 import android.content.Context
 import com.bepinex.android.BepInExLog
+import com.bepinex.android.GameDiagnosticSession
 import com.bepinex.android.settings.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +53,12 @@ object RuntimeCoordinator {
 
     /** Called on bootstrap-flow. Do not mirror preferences from the separate :game process. */
     internal fun deployForLaunch(packageName: String, target: String?, fallback: String?, sessionId: String?) {
-        manager.switchRuntimeBlocking(packageName, fallback, target, requireNotNull(sessionId))
+        val result = manager.switchRuntimeBlocking(packageName, fallback, target, requireNotNull(sessionId))
+        GameDiagnosticSession.metric("pluginCacheHit", result.reused)
+        GameDiagnosticSession.metric("userPluginFilesCopied", result.userFiles)
+        GameDiagnosticSession.metric("userPluginBytesCopied", result.userBytes)
+        GameDiagnosticSession.metric("runtimeSaveNs", result.saveNs)
+        GameDiagnosticSession.metric("pluginVerificationNs", result.verificationNs)
     }
 
     fun requestSwitch(context: Context, packageName: String, target: String?) {

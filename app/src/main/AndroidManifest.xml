@@ -54,6 +54,7 @@
         <!-- Injects BepInEx into the game process. -->
         <activity
             android:name="com.bepinex.android.BootstrapActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="false"
             android:process=":game"
             android:taskAffinity="${applicationId}.game"
@@ -63,6 +64,7 @@
         <!-- Handles desktop shortcut intents for modpack quick-launch -->
         <activity
             android:name="com.bepinex.android.ShortcutLauncherActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:launchMode="standard"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />

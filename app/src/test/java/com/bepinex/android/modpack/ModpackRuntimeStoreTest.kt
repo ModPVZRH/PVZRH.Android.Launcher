@@ -156,4 +156,74 @@ class ModpackRuntimeStoreTest {
             pool.shutdownNow()
         }
     }
+
+    @Test fun unchangedPackReusesLivePluginsButStillArchivesAndRestoresConfig() {
+        val root = temporary.newFolder()
+        pack(root, "A")
+        val ui = write(root, "launcher/ui.dll", "ui")
+        write(root, "modpacks/A/plugins/x/helper.dll", "abc")
+        val store = ModpackRuntimeStore(root)
+        store.locked {
+            val first = apply("A", null, emptySet(), ui, "s1")
+            assertFalse(first.reused)
+            assertEquals(2, first.userFiles)
+            assertTrue(first.userBytes > 0)
+            write(root, "BepInEx/config/A.cfg", "modified")
+            write(root, "BepInEx/LogOutput.log", "session one")
+            val second = apply("A", null, emptySet(), ui, "s2")
+            assertTrue(second.reused)
+            assertEquals(0L, second.userBytes)
+            assertEquals(0, second.userFiles)
+            assertEquals("modified", File(root, "BepInEx/config/A.cfg").readText())
+            assertEquals("session one", File(root, "modpacks/A/logs/LogOutput.log").readText())
+            assertFalse(File(root, "BepInEx/LogOutput.log").exists())
+            write(root, "BepInEx/config/A.cfg", "new session")
+            save("A", "s1")
+            assertEquals("modified", File(root, "modpacks/A/config/A.cfg").readText())
+            save("A", "s2")
+            assertEquals("new session", File(root, "modpacks/A/config/A.cfg").readText())
+            write(root, "modpacks/A/config/A.cfg", "external")
+            save("A", "s2")
+            assertEquals("external", File(root, "modpacks/A/config/A.cfg").readText())
+            write(root, "BepInEx/config/A.cfg", "late change")
+            save("A", "s2")
+            assertEquals("late change", File(root, "modpacks/A/config/A.cfg").readText())
+        }
+    }
+
+    @Test fun sourceLiveUiAndDisabledChangesInvalidateEvenWithIdenticalTimestampAndLength() {
+        val root = temporary.newFolder()
+        pack(root, "A")
+        val ui = write(root, "launcher/ui.dll", "v1")
+        val source = write(root, "modpacks/A/plugins/x/a.dll", "abc")
+        val live = File(root, "BepInEx/plugins/x/a.dll")
+        fun replace(file: File, text: String) {
+            val time = file.lastModified()
+            file.writeText(text)
+            assertTrue(file.setLastModified(time))
+        }
+        ModpackRuntimeStore(root).locked {
+            apply("A", null, emptySet(), ui)
+            replace(source, "def")
+            assertFalse(apply("A", null, emptySet(), ui).reused)
+            assertEquals("def", live.readText())
+            replace(live, "BAD")
+            assertFalse(apply("A", null, emptySet(), ui).reused)
+            assertEquals("def", live.readText())
+            replace(ui, "v2")
+            assertFalse(apply("A", null, emptySet(), ui).reused)
+            assertEquals("v2", File(root, "BepInEx/plugins/ui.dll").readText())
+            write(root, "BepInEx/plugins/extra.dll")
+            assertFalse(apply("A", null, emptySet(), ui).reused)
+            val disabled = setOf("x/a.dll")
+            assertFalse(apply("A", null, disabled, ui).reused)
+            assertFalse(live.exists())
+            assertTrue(apply("A", null, disabled, ui).reused)
+            assertFalse(apply("A", null, emptySet(), ui).reused)
+            assertTrue(live.exists())
+            assertFalse(apply(null, null, emptySet(), ui).reused)
+            assertTrue(apply(null, null, emptySet(), ui).reused)
+            assertFalse(live.exists())
+        }
+    }
 }
