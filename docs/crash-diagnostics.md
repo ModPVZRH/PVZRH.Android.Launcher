@@ -21,6 +21,19 @@ PID 的日志。突然终止可能只留下上一个检查点。详见[启动指
 每个 logcat 分片上限 4 MiB，保留当前及上一分片；原因报告读取有界尾部，
 导出的 sidecar 文件保留更长上下文。
 
+## 安装 Toast Hook 时崩溃
+
+查看 `launcher-session.txt` 中的 `toastHooks` 字段。正常模式为 `NORMAL`。
+Android 12（API 31）默认采用 `ANDROID_12` 模式，跳过静态 `Toast.makeText` Hook。
+游戏资源仍使用游戏包名，消息提示通过启动器的操作包名提交。
+
+API 32 及以上的设备在安装期间会临时记录进程和时间。若上次安装未完成，且同一系统
+和 Pine 版本下的游戏进程在安装开始后 30 秒内发生原生崩溃，启动器会核对 PID 和
+系统提供的原生栈。栈中同时出现 `MakeInitializedClassesVisiblyInitialized` 和
+`ExclusiveLock` 时，后续启动采用 `PREVIOUS_ART_CRASH` 模式。正常退出、系统回收或
+单独残留的安装记录均不会触发。可在「设置 → 维护 → 重置消息提示兼容模式」中清除
+自动选择，下次启动会重新尝试安装。API 31 的默认保护始终生效。
+
 ## 游戏菜单退出
 
 部分机型上，从游戏菜单退出时 Unity 会主动向自己的进程发送 SIGKILL，Android 也会把这次

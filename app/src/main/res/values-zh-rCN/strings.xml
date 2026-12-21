@@ -208,6 +208,9 @@
     <string name="settings_section_appearance">外观</string>
     <string name="settings_section_ingame">游戏内</string>
     <string name="settings_section_maintenance">维护</string>
+    <string name="settings_reset_toast_hooks">重置消息提示兼容模式</string>
+    <string name="settings_reset_toast_hooks_desc">如果启动崩溃后自动停用了 Toast Hook，下次启动时重新尝试。</string>
+    <string name="settings_reset_toast_hooks_failed">无法重置消息提示兼容模式。</string>
     <string name="settings_section_saves">存档数据</string>
     <string name="settings_import_saves">导入存档</string>
     <string name="settings_import_saves_desc">从原版游戏导入存档数据。出现提示时，请选择 Android/data/&lt;package&gt;/files/ 目录。</string>

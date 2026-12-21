@@ -26,6 +26,7 @@ val ciBuildNumber: Int = if (project.hasProperty("ciVersion")) {
     }
 }
 
+val pineVersion = "0.3.0"
 val frameworkAssets = layout.buildDirectory.dir("generated/frameworkAssets")
 val runtimeAssets = listOf("BepInEx.Android.zip", "dotnet.zip", "PVZRH.LauncherUi.dll", "unstrip.lib.zip")
 val generateFrameworkManifest by tasks.registering {
@@ -86,6 +87,7 @@ android {
         targetSdk = 35
         versionCode = ciBuildNumber
         versionName = "1.1.3-ci.$ciBuildNumber"
+        buildConfigField("String", "PINE_VERSION", "\"$pineVersion\"")
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -103,6 +105,7 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
     }
 
@@ -191,7 +194,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // Pine — ART Java hook framework (FusionCore approach)
-    implementation("top.canyie.pine:core:0.3.0")
+    implementation("top.canyie.pine:core:$pineVersion")
 
     // Shizuku — privileged shell/root access for Android 15+ save management
     val shizukuVersion = "13.1.5"

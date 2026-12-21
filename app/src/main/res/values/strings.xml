@@ -219,6 +219,9 @@
     <string name="settings_section_appearance">Appearance</string>
     <string name="settings_section_ingame">In-Game</string>
     <string name="settings_section_maintenance">Maintenance</string>
+    <string name="settings_reset_toast_hooks">Reset Toast compatibility</string>
+    <string name="settings_reset_toast_hooks_desc">If a startup crash disabled Toast hooks, try them again on the next launch.</string>
+    <string name="settings_reset_toast_hooks_failed">Could not reset Toast compatibility.</string>
     <string name="settings_section_saves">Save Data</string>
     <string name="settings_import_saves">Import Saves</string>
     <string name="settings_import_saves_desc">Import save data from the original game. Select Android/data/&lt;package&gt;/files/ when prompted.</string>

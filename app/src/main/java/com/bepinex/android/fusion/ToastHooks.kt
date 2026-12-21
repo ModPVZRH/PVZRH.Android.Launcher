@@ -1,9 +1,14 @@
 package com.bepinex.android.fusion
 
 import android.content.Context
+import android.os.Build
 import android.os.Looper
+import android.os.Process
 import android.widget.Toast
 import com.bepinex.android.BepInExLog
+import com.bepinex.android.BuildConfig
+import com.bepinex.android.GameDiagnosticSession
+import com.bepinex.android.ProcessExitDiagnostics
 import top.canyie.pine.Pine
 import top.canyie.pine.callback.MethodHook
 
@@ -11,8 +16,7 @@ import top.canyie.pine.callback.MethodHook
  * Keeps Toast window attribution inside our own UID.
  *
  * Game activities run in our process behind [CustomContextWrapper], which extends
- * ContextWrapper(gameContext) and therefore reports the GAME's package from
- * getPackageName()/getOpPackageName() (Unity needs it for Resources.getIdentifier()).
+ * ContextWrapper(gameContext) and reports the game's package for resource lookups.
  * When the game shows a Toast with that context, Android 14 validates that the
  * window's package belongs to the calling UID and rejects it:
  *
@@ -21,8 +25,8 @@ import top.canyie.pine.callback.MethodHook
  * The exception escapes from Toast$TN.handleShow inside Looper.loop, so it cannot be
  * caught by the game and kills the whole process.
  *
- * Fix: whenever a Toast is created with a context whose package is not ours, redirect
- * it to the real host context so the window is attributed to a package we own.
+ * Normally redirect Toast.makeText to the host. On affected ART builds, avoid
+ * hooking static methods and let Toast.show use the host operation package.
  */
 object ToastHooks {
 
@@ -30,6 +34,10 @@ object ToastHooks {
     private var hostContext: Context? = null
 
     private var installed = false
+
+    @Volatile
+    var useHostOpPackage = false
+        private set
 
     /** Which makeText overload is being hooked, and where its payload sits. */
     private class Variant(
@@ -66,6 +74,33 @@ object ToastHooks {
             return
         }
         val host = context.applicationContext ?: context
+        val guard = ToastHookGuard(host.noBackupFilesDir, Build.VERSION.SDK_INT,
+            Build.FINGERPRINT, BuildConfig.PINE_VERSION)
+        val mode = try {
+            guard.mode { since ->
+                ProcessExitDiagnostics.read(host, since, "${host.packageName}:game")
+            }
+        } catch (error: Exception) {
+            BepInExLog.w("Cannot read Toast hook state: ${error.message}")
+            ToastHookGuard.Mode.NORMAL
+        }
+        GameDiagnosticSession.metric("toastHooks", mode.name)
+        useHostOpPackage = mode != ToastHookGuard.Mode.NORMAL
+        if (useHostOpPackage) {
+            BepInExLog.i("Skipping static Toast hooks ($mode), using host operation package")
+            return
+        }
+        runCatching { guard.begin(Process.myPid(), System.currentTimeMillis()) }
+            .onFailure { BepInExLog.w("Cannot record Toast hook start: ${it.message}") }
+        try {
+            installStaticHooks(host)
+        } finally {
+            runCatching { guard.finish() }
+                .onFailure { BepInExLog.w("Cannot clear Toast hook state: ${it.message}") }
+        }
+    }
+
+    private fun installStaticHooks(host: Context) {
         hostContext = host
         val hostPackage = host.packageName
 
@@ -89,6 +124,7 @@ object ToastHooks {
         }
 
         installed = hooked > 0
+        if (!installed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) useHostOpPackage = true
         BepInExLog.i("ToastHooks installed: $hooked overload(s), host=$hostPackage")
     }
 

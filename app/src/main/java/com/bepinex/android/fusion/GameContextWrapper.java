@@ -45,7 +45,7 @@ public class GameContextWrapper extends ContextWrapper {
 
     @Override
     public String getOpPackageName() {
-        return super.getOpPackageName();
+        return ToastHooks.INSTANCE.getUseHostOpPackage() ? appContext.getPackageName() : super.getOpPackageName();
     }
 
     @Override
