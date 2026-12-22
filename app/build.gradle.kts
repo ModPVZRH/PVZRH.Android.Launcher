@@ -86,7 +86,7 @@ android {
         minSdk = 28
         targetSdk = 35
         versionCode = ciBuildNumber
-        versionName = "1.1.3-ci.$ciBuildNumber"
+        versionName = "1.2.0-ci.$ciBuildNumber"
         buildConfigField("String", "PINE_VERSION", "\"$pineVersion\"")
 
         ndk {
