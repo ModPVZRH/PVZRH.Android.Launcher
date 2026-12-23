@@ -155,44 +155,83 @@ static std::string jstring_to_string(JNIEnv *env, jstring value)
     return result;
 }
 
-static std::string resolve_staged_config_path(JNIEnv *env)
+static jobject current_application(JNIEnv *env)
 {
-    /* Resolve app's internal files dir via ActivityThread.currentApplication() */
     jclass activityThreadClass = env->FindClass("android/app/ActivityThread");
     if (!activityThreadClass) {
         LOGE("ActivityThread class not found");
-        return {};
+        return nullptr;
     }
 
     jmethodID currentApp = env->GetStaticMethodID(activityThreadClass,
         "currentApplication", "()Landroid/app/Application;");
     if (!currentApp) {
         LOGE("currentApplication method not found");
-        return {};
+        return nullptr;
     }
 
-    jobject app = env->CallStaticObjectMethod(activityThreadClass, currentApp);
-    if (!app) {
+    return env->CallStaticObjectMethod(activityThreadClass, currentApp);
+}
+
+static std::string resolve_staged_config_path(JNIEnv *env, jobject app)
+{
+    if (env->ExceptionCheck() || !app) {
         LOGE("currentApplication returned null");
         return {};
     }
 
     jclass contextClass = env->FindClass("android/content/Context");
+    if (!contextClass) return {};
     jmethodID getFilesDir = env->GetMethodID(contextClass, "getFilesDir",
         "()Ljava/io/File;");
+    if (!getFilesDir) return {};
     jobject filesDirObj = env->CallObjectMethod(app, getFilesDir);
-    if (!filesDirObj) {
+    if (env->ExceptionCheck() || !filesDirObj) {
         LOGE("getFilesDir returned null");
         return {};
     }
 
     jclass fileClass = env->FindClass("java/io/File");
+    if (!fileClass) return {};
     jmethodID getAbsolutePath = env->GetMethodID(fileClass, "getAbsolutePath",
         "()Ljava/lang/String;");
+    if (!getAbsolutePath) return {};
     jstring pathStr = (jstring)env->CallObjectMethod(filesDirObj, getAbsolutePath);
+    if (env->ExceptionCheck() || !pathStr) return {};
 
     std::string filesDir = jstring_to_string(env, pathStr);
-    return filesDir + "/bootstrap/active.cfg";
+    return filesDir.empty() ? std::string{} : filesDir + "/bootstrap/active.cfg";
+}
+
+// Read the state of this exact libmain mapping, including the transition to Stopped.
+static jstring JNICALL loaded_il2cpp_path(JNIEnv *env, jobject)
+{
+    if (loadState.load() != LoadState::Loaded) return nullptr;
+    return env->NewStringUTF(override_il2cpp_path.c_str());
+}
+
+static bool register_loader_query(JNIEnv *env, jobject app)
+{
+    // Unity loads us through the game's ClassLoader. Resolve the launcher class
+    // through its Application without loading a second libmain in that namespace.
+    jclass context = env->FindClass("android/content/Context");
+    if (!context) return false;
+    auto getLoader = env->GetMethodID(context, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    if (!getLoader) return false;
+    jobject loader = env->CallObjectMethod(app, getLoader);
+    if (env->ExceptionCheck() || !loader) return false;
+    jclass loaderClass = env->FindClass("java/lang/ClassLoader");
+    if (!loaderClass) return false;
+    auto loadClass = env->GetMethodID(loaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+    if (!loadClass) return false;
+    auto name = env->NewStringUTF("com.bepinex.android.fusion.NativeLibraryManager");
+    if (!name) return false;
+    auto manager = static_cast<jclass>(env->CallObjectMethod(loader, loadClass, name));
+    if (env->ExceptionCheck() || !manager) return false;
+    static const JNINativeMethod query = {
+        "loadedIl2cppPath", "()Ljava/lang/String;", reinterpret_cast<void *>(loaded_il2cpp_path)
+    };
+    return env->RegisterNatives(manager, &query, 1) == JNI_OK;
 }
 
 static std::string read_config_value(const std::string &path, const char *key)
@@ -376,9 +415,14 @@ load(JNIEnv *env, jclass clazz, jstring path)
 
     /* 2. Read staged config */
     nlog("load: resolving config path");
-    std::string configPath = resolve_staged_config_path(env);
-    if (configPath.empty()) {
-        LOGE("load: FAILED to resolve config path");
+    jobject app = current_application(env);
+    std::string configPath = resolve_staged_config_path(env, app);
+    if (configPath.empty() || !register_loader_query(env, app)) {
+        LOGE("load: FAILED to resolve config or register the IL2CPP loader query");
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+        }
         return JNI_FALSE;
     }
     nlog("load: config path OK");
@@ -450,7 +494,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved)
     // Run the game's additional JNI registrations first. Its JNI_OnLoad may also
     // register NativeLoader.load/unload; re-register our replacements below so
     // injection is preserved and the original loader never loads a second Unity.
-    const std::string configPath = resolve_staged_config_path(globalEnv);
+    const std::string configPath = resolve_staged_config_path(globalEnv, current_application(globalEnv));
     if (configPath.empty() || globalEnv->ExceptionCheck() ||
         !load_original_game_main(globalEnv, configPath)) {
         if (globalEnv->ExceptionCheck()) {

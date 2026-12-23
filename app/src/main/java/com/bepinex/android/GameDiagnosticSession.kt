@@ -15,6 +15,9 @@ import java.util.concurrent.atomic.AtomicLong
 object GameDiagnosticSession {
     private const val UNITY_EXIT_AT = "unityExitAt"
     private const val UNITY_EXIT_WINDOW_MS = 5_000L
+    private val logLimit = Regex(
+        """^\s*\d+\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+LOGLIMIT\s*:\s+process\s+(\S+)\s+drop\s+[1-9]\d*\s+lines?\b"""
+    )
 
     // One :game process owns one session. Wall time stays separate for exit diagnostics.
     private var session: Properties? = null
@@ -140,13 +143,20 @@ object GameDiagnosticSession {
 
     fun countLogcatSync() { forcedSyncs.incrementAndGet() }
 
+    internal fun droppedLogs(line: String, data: Properties): Boolean {
+        if ("LOGS OVER PROC QUOTA" in line) return true
+        if ("LOGLIMIT" !in line) return false
+        val (pid, process) = logLimit.find(line)?.destructured ?: return false
+        return pid == data.getProperty("pid") && process == data.getProperty("process")
+    }
+
     /** Native durations are measured directly. Managed log arrival times are only estimates. */
     fun observeLog(line: String) {
         if ("(HKS)" in line && session?.getProperty("logcat.opaque") != "true") {
             metric("logcat.opaque", true)
             checkpoint()
         }
-        if ("LOGS OVER PROC QUOTA" in line && session?.getProperty("logcat.dropped") != "true") {
+        if (session?.let { it.getProperty("logcat.dropped") != "true" && droppedLogs(line, it) } == true) {
             metric("logcat.dropped", true)
             checkpoint()
         }

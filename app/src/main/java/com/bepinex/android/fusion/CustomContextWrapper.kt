@@ -1,9 +1,10 @@
 package com.bepinex.android.fusion
 
+import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import android.app.Activity
+import android.content.pm.ApplicationInfo
 import android.view.Display
 import java.io.File
 
@@ -14,10 +15,15 @@ class CustomContextWrapper(
     private val windowContext: Context,
     private val ownerActivity: Activity
 ) : ContextWrapper(gameContext) {
-    init {
-        applicationInfo.dataDir = filesContext.applicationInfo.dataDir
-        applicationInfo.nativeLibraryDir = ""
+    // Unity tries System.load(nativeLibraryDir + "/libmain.so") before findLibrary.
+    // Keep the game's shared ApplicationInfo intact for its own resources and libraries.
+    private val gameInfo = ApplicationInfo(gameContext.applicationInfo).apply {
+        val launcher = filesContext.applicationInfo
+        dataDir = launcher.dataDir
+        nativeLibraryDir = launcher.nativeLibraryDir
     }
+
+    override fun getApplicationInfo(): ApplicationInfo = gameInfo
 
     override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
         filesContext.getSharedPreferences(name, mode)

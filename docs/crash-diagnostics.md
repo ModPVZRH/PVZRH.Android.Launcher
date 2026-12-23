@@ -48,7 +48,8 @@ Shizuku 存档操作和手动备份指引里的 ADB 命令也使用当前用户�
 | `interopCacheHit`、`interopStarted`、`interopFailed` | 核对日志中是否出现缓存命中、生成或失败信号 |
 | `chainloaderInitialized`、`pluginsToLoad`、`pluginLoadingStarted`、`chainloaderCompleted` | 依次核对初始化、待加载插件数量、加载首个插件和启动完成信号 |
 
-部分系统会限制单个进程的日志量。出现 `LOGS OVER PROC QUOTA` 时会记录 `logcat.dropped=true`。
+部分系统会限制单个进程的日志量。出现 `LOGS OVER PROC QUOTA` 或当前游戏进程的
+`LOGLIMIT` 丢行提示时，会记录 `logcat.dropped=true`。
 收到启动完成信号、收集崩溃或导出时，如果缺少上述加载记录，启动器会检查当前部署的
 会话 ID 和日志时间，读取 `BepInEx/LogOutput.log` 开头最多 64 KiB，补充可核实的字段。
 成功补充后记录 `managedLogRecovered=true`。日志文件没有时间戳，只有实时收到完成信号时
@@ -57,6 +58,26 @@ Shizuku 存档操作和手动备份指引里的 ADB 命令也使用当前用户�
 单独一个 `started` 只能说明未记录到返回结果。只有 `Chainloader initialized` 时，
 请同时核对故障线程、原生栈及系统退出记录，不能据此认定 .NET 解压失败。
 缓存恢复行为见 [Interop 缓存说明](interop-cache.md)。
+
+## Unity 提示 IL2CPP 加载失败
+
+Unity 会先从 Activity 的 `ApplicationInfo.nativeLibraryDir` 加载 `libmain.so`。
+启动器向 Activity 提供独立的应用信息副本，指向启动器的原生库目录。Fusion 仍从游戏的
+原始目录读取游戏库。即使关闭未裁剪 Unity 替换，启动时也需要启动器的 `libmain.so`。
+
+`lastCompleted=fusionSetup` 只表示 Java 层完成了配置和 Hook 安装。排查时可对照
+`launcher-session.txt` 中的 `libmain.directory`、`il2cpp.loadedPath` 和 `il2cpp.redirect`。
+
+| `il2cpp.redirect` | 含义 |
+| --- | --- |
+| `READY` | 当前进程的 Fusion 已完成原生引导，私有库路径匹配且文件可读、非空。继续检查 `il2cppInit.status` 和 `chainloaderCompleted` |
+| `NOT_READY` | 当前进程未确认 Fusion 完成引导。检查 Unity 是否先加载了游戏自带的 `libmain.so`，旧缓存不能证明本次加载成功 |
+| `PATH_MISMATCH` | 当前进程返回的库路径与本次游戏对应的私有路径不一致 |
+| `MISSING`、`UNREADABLE`、`EMPTY` | 私有库缺失、不可读或为空 |
+
+拒绝重定向时，启动器会立即记录 `il2cpp.privateBytes`，便于检查是否存在上次启动的缓存。
+如果随后关闭 Unity 弹窗触发 SIGKILL，报告会保留退出信号。单独的 SIGKILL、空时序文件或
+缺少 `il2cpp.redirect` 都不足以认定 IL2CPP 重定向失败。
 
 ## 导出范围与内存
 

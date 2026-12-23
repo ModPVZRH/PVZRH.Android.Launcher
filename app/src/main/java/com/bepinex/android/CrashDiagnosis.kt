@@ -1,10 +1,13 @@
 package com.bepinex.android
 
+import com.bepinex.android.fusion.Il2CppRedirect
+import java.util.Properties
+
 /** Classifies fatal evidence; ordinary plugin errors never establish a crash cause. */
 object CrashDiagnosis {
     private const val SIGKILL = 9
 
-    enum class Kind { UNKNOWN, JAVA, MANAGED, NATIVE, SIGNAL, LOW_MEMORY, ANR, RESOURCE, INITIALIZATION }
+    enum class Kind { UNKNOWN, JAVA, MANAGED, NATIVE, SIGNAL, LOW_MEMORY, ANR, RESOURCE, INITIALIZATION, IL2CPP }
 
     data class Result(
         val kind: Kind,
@@ -51,7 +54,8 @@ object CrashDiagnosis {
         logcat: String,
         exitReason: String? = null,
         status: Int = 0,
-        unityRequestedExit: Boolean = false
+        unityRequestedExit: Boolean = false,
+        session: Properties? = null
     ): Result {
         val lines = logcat.lineSequence().map { epochLine.matchEntire(it)?.groupValues?.get(4) ?: it }.toList()
         val fatalJava = lines.indexOfLast { it.contains("FATAL EXCEPTION:") }
@@ -72,6 +76,13 @@ object CrashDiagnosis {
             managed >= 0 -> Kind.MANAGED
             signal != null -> Kind.NATIVE
             else -> Kind.UNKNOWN
+        }
+        // Dismissing Unity's load error can look like a normal Unity quit or a bare SIGKILL.
+        // Only an explicit rejection in this launch, before a successful init, identifies it.
+        val killed = exitReason == "SIGNALED" && status == SIGKILL
+        if (loggedKind == Kind.UNKNOWN && session != null && blockedIl2cpp(session) &&
+            (killed || exitReason == null || exitReason == "EXIT_SELF" || exitReason == "UNKNOWN")) {
+            return Result(Kind.IL2CPP, signal = if (killed) signalName(status) else null)
         }
         val kind = when (exitReason) {
             "LOW_MEMORY" -> Kind.LOW_MEMORY
@@ -101,6 +112,14 @@ object CrashDiagnosis {
                 else -> null
             }
         )
+    }
+
+    private fun blockedIl2cpp(session: Properties): Boolean {
+        if (session.getProperty("il2cppInit.status") == "ok" || session.getProperty("chainloaderCompleted") == "true") {
+            return false
+        }
+        val redirect = session.getProperty("il2cpp.redirect") ?: return false
+        return Il2CppRedirect.entries.any { it != Il2CppRedirect.READY && it.name == redirect }
     }
 
     fun signalName(status: Int): String? = when (status) {

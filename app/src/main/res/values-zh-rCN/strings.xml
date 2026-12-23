@@ -495,6 +495,8 @@
     <string name="crash_reason_anr">应用无响应（ANR）</string>
     <string name="crash_reason_resource">Android 因资源占用过高终止了游戏进程</string>
     <string name="crash_reason_initialization">进程初始化失败</string>
+    <string name="crash_reason_fusion_not_ready">Fusion 未完成加载。为避免游戏在未加载模组的情况下运行，启动器已停止 IL2CPP 初始化。</string>
+    <string name="crash_reason_il2cpp_library">私有 IL2CPP 库不可用，或路径与 Fusion 加载的库不一致。请从启动器重新启动游戏。</string>
     <string name="crash_reason_unknown">现有证据不足以确定退出原因</string>
     <string name="crash_evidence_hint">下方异常、信号和堆栈是诊断证据。某个库或模组出现在日志中，并不代表它一定导致了闪退；缺少系统堆栈时可能无法确定具体根因。</string>
     <string name="crash_reason_label">退出原因：%1$s</string>

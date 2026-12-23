@@ -32,6 +32,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import com.bepinex.android.fusion.Il2CppRedirect
 import com.bepinex.android.modpack.RuntimeLease
 import com.bepinex.android.settings.AppSettings
 import com.bepinex.android.ui.navigation.BepInExNavHost
@@ -733,7 +734,7 @@ class MainActivity : ComponentActivity() {
                 GameDiagnosticSession.matchesUnityExit(session, it.pid, it.timestamp, logcatText)
             } == true
             val diagnosis = CrashDiagnosis.analyze(
-                javaCrash, logcatText, exitRecord?.reasonLabel, exitRecord?.status ?: 0, unityRequestedExit
+                javaCrash, logcatText, exitRecord?.reasonLabel, exitRecord?.status ?: 0, unityRequestedExit, session
             )
             val reason = getString(when (diagnosis.kind) {
                 CrashDiagnosis.Kind.JAVA -> R.string.crash_reason_java
@@ -744,6 +745,10 @@ class MainActivity : ComponentActivity() {
                 CrashDiagnosis.Kind.ANR -> R.string.crash_reason_anr
                 CrashDiagnosis.Kind.RESOURCE -> R.string.crash_reason_resource
                 CrashDiagnosis.Kind.INITIALIZATION -> R.string.crash_reason_initialization
+                CrashDiagnosis.Kind.IL2CPP -> when (session.getProperty("il2cpp.redirect")) {
+                    Il2CppRedirect.NOT_READY.name -> R.string.crash_reason_fusion_not_ready
+                    else -> R.string.crash_reason_il2cpp_library
+                }
                 CrashDiagnosis.Kind.UNKNOWN -> return null
             })
             val sections = buildList {

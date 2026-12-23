@@ -354,7 +354,6 @@ class BootstrapActivity : Activity() {
         try {
             NativeLibraryManager.addFusionLibrary("main")
             NativeLibraryManager.addFusionLibrary("fusion")
-            NativeLibraryManager.addDataLibrary("il2cpp")
             NativeLibraryManager.setupLibraryHooks(config)
 
             val stagedFile = FusionConfigStore.write(this, config)

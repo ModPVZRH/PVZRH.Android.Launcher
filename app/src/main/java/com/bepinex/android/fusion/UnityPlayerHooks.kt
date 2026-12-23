@@ -116,6 +116,7 @@ object UnityPlayerHooks {
                         }
 
                         activity = firstArg
+                        GameDiagnosticSession.metric("libmain.directory", firstArg.applicationInfo.nativeLibraryDir.orEmpty())
                         if (listenerIndex >= 0) {
                             callFrame.args[listenerIndex]?.let { listener ->
                                 callFrame.args[listenerIndex] = lifecycle.wrap(

@@ -70,6 +70,37 @@ class CrashDiagnosisTest {
         assertEquals("SIGKILL (9)", result.signal)
     }
 
+    @Test fun rejectingIl2cppBeforeInitializationExplainsTheSubsequentUnityExit() {
+        val session = Properties().apply { setProperty("il2cpp.redirect", "NOT_READY") }
+        val result = CrashDiagnosis.analyze("", "", "SIGNALED", 9, true, session)
+        assertEquals(CrashDiagnosis.Kind.IL2CPP, result.kind)
+        assertEquals("SIGKILL (9)", result.signal)
+        assertEquals(CrashDiagnosis.Kind.IL2CPP, CrashDiagnosis.analyze("", "", "SIGNALED", 9, false, session).kind)
+        session.setProperty("il2cpp.redirect", "MISSING")
+        assertEquals(CrashDiagnosis.Kind.IL2CPP, CrashDiagnosis.analyze("", "", session = session).kind)
+        assertEquals(CrashDiagnosis.Kind.IL2CPP, CrashDiagnosis.analyze("", "", "EXIT_SELF", session = session).kind)
+    }
+
+    @Test fun redirectEvidenceDoesNotOverrideFatalErrorsOrASuccessfulStartup() {
+        val session = Properties().apply { setProperty("il2cpp.redirect", "PATH_MISMATCH") }
+        assertEquals(CrashDiagnosis.Kind.LOW_MEMORY,
+            CrashDiagnosis.analyze("", "", "LOW_MEMORY", 9, true, session).kind)
+        assertEquals(CrashDiagnosis.Kind.NATIVE,
+            CrashDiagnosis.analyze("", "Fatal signal 11 (SIGSEGV)", "SIGNALED", 9, true, session).kind)
+        assertEquals(CrashDiagnosis.Kind.JAVA,
+            CrashDiagnosis.analyze("java.lang.IllegalStateException", "", "SIGNALED", 9, true, session).kind)
+        session.setProperty("il2cppInit.status", "ok")
+        assertEquals(CrashDiagnosis.Kind.UNKNOWN, CrashDiagnosis.analyze("", "", "SIGNALED", 9, true, session).kind)
+        session.remove("il2cppInit.status")
+        session.setProperty("chainloaderCompleted", "true")
+        assertEquals(CrashDiagnosis.Kind.UNKNOWN, CrashDiagnosis.analyze("", "", "EXIT_SELF", session = session).kind)
+        session.remove("chainloaderCompleted")
+        for (status in listOf("READY", "unrecognized")) {
+            session.setProperty("il2cpp.redirect", status)
+            assertEquals(CrashDiagnosis.Kind.SIGNAL, CrashDiagnosis.analyze("", "", "SIGNALED", 9, false, session).kind)
+        }
+    }
+
     @Test fun unityExitWithSigkillAndNoFatalEvidenceIsIgnored() {
         val result = CrashDiagnosis.analyze(
             "", "Sending signal. PID: 123 SIG: 9", "SIGNALED", 9, unityRequestedExit = true
