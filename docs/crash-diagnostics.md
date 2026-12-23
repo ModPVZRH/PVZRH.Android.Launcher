@@ -4,7 +4,7 @@
 ZIP 中的 `game-sidecar/<游戏包名>/crash-report.txt` 包含原因摘要、证据和运行上下文。
 关闭弹窗不会删除报告；下次检测到异常时更新报告。报告中的会话时间用于区分不同运行。
 
-诊断包含：
+报告包含以下信息。
 
 - Java/Kotlin 未捕获异常的异常链、最深层 `Caused by` 和对应调用位置。
 - .NET 明确记录的未处理异常；普通 BepInEx Error 不单独作为闪退原因。
@@ -18,8 +18,59 @@ ZIP 中的 `game-sidecar/<游戏包名>/crash-report.txt` 包含原因摘要、�
 PID 的日志。突然终止可能只留下上一个检查点。详见[启动指标说明](optimization-results.zh-CN.md#如何读启动记录)。
 
 游戏进程持续采集所有日志标签，覆盖 Fusion、LibMain、Dobby、CoreCLR 和模组输出。
-每个 logcat 分片上限 4 MiB，保留当前及上一分片；原因报告读取有界尾部，
-导出的 sidecar 文件保留更长上下文。
+每个 logcat 分片上限 4 MiB，保留当前及上一分片。原因报告读取有界尾部，
+弹窗和复制按钮最多显示 8192 个字符，排查时请一并提供 ZIP 中的报告。
+
+## 窗口与多用户
+
+游戏窗口优先从 Activity 原始上下文取得有效的 Display。Android 9、10 以及没有关联
+Display 的上下文会尝试已创建的窗口视图、窗口管理器和系统默认屏幕。创建窗口期间不会
+为了查找屏幕而再次创建视图。查看会话中的 `display.launchId`、`display.id`、
+`display.source`、`display.context` 和 `display.lastError`。副屏的 ID 可以不为 0。
+`failedStage=display` 表示启动交接前无法取得有效屏幕。
+
+框架准备、主界面和快捷方式使用当前 Android 用户的外部存储。刚切换用户时，
+启动器最多额外等待约 2 秒，检查卷挂载状态和游戏目录实际写入能力。仍无法写入时会提示
+解锁或检查剩余空间，在检查通过前保留已运行的游戏。悬浮日志和导出使用同一游戏目录。
+Shizuku 存档操作和手动备份指引里的 ADB 命令也使用当前用户的完整路径。实际访问仍受系统权限限制。
+
+## 启动中断
+
+原生阶段进入调用前写入 `started`，返回后记录 `ok` 或 `failed`。游戏进程突然退出时，
+收集器会核对私有时序文件中的会话标识和 PID，并校验阶段时间。匹配的数据会合入导出的
+`launcher-session.txt`，原始文件保留为同目录的 `launcher-timing.txt`。
+
+| 记录 | 用途 |
+| --- | --- |
+| `lastNativeStage`、`il2cppInit.status`、`il2cppInitResult` | 确认 IL2CPP 初始化是否返回。初始化失败时不会继续托管引导 |
+| `coreclr.status`、`coreclrAttempt`、`coreclrResult`、`runtimeError` | 核对运行库、初始化次数、最近一次返回码和失败原因 |
+| `managedEntry.status`、`managedBind.status`、`managedBindResult`、`managedInvoke.status` | 分辨入口绑定、调用及返回 |
+| `interopCacheHit`、`interopStarted`、`interopFailed` | 核对日志中是否出现缓存命中、生成或失败信号 |
+| `chainloaderInitialized`、`pluginsToLoad`、`pluginLoadingStarted`、`chainloaderCompleted` | 依次核对初始化、待加载插件数量、加载首个插件和启动完成信号 |
+
+部分系统会限制单个进程的日志量。出现 `LOGS OVER PROC QUOTA` 时会记录 `logcat.dropped=true`。
+收到启动完成信号、收集崩溃或导出时，如果缺少上述加载记录，启动器会检查当前部署的
+会话 ID 和日志时间，读取 `BepInEx/LogOutput.log` 开头最多 64 KiB，补充可核实的字段。
+成功补充后记录 `managedLogRecovered=true`。日志文件没有时间戳，只有实时收到完成信号时
+才记录 `chainloaderSignalOffsetNs`。确认具体插件可用还需检查插件自身的日志。
+
+单独一个 `started` 只能说明未记录到返回结果。只有 `Chainloader initialized` 时，
+请同时核对故障线程、原生栈及系统退出记录，不能据此认定 .NET 解压失败。
+缓存恢复行为见 [Interop 缓存说明](interop-cache.md)。
+
+## 导出范围与内存
+
+- ZIP 根目录的 `device.txt` 记录导出时的启动器进程。游戏进程信息在对应的
+  `launcher-session.txt` 中。字段包括 `process64Bit`、`uid`、`systemUser`、
+  `storageRoot`、`javaHeapLimitBytes` 和 `javaHeapUsedBytes`。判断位数请看
+  `process64Bit`，单凭 256 MiB 的堆上限无法确定进程位数。
+- 每个游戏目录最多扫描 8 层、8192 项和 32 个匹配日志。`unity_logs.txt` 每个文件
+  保留尾部 1 MiB，所有游戏合计 8 MiB。`bepinex_plugin_logs.txt` 单独保留各游戏
+  当前 `LogOutput.log` 的最后 2 MiB。日志按块写入，原始文件不变。
+  `export-info.txt` 记录路径、文件大小、截断、扫描限制和读取失败情况。
+- 系统日志出现 `(HKS)` 标记时记录 `logcat.opaque=true`。优先检查应用自己写出的
+  会话、时序、Java 异常和系统退出记录。采集失败时可查看 `logcat.captureError`、
+  `javaCrash.captureError`，采集失败本身不会阻止引导。
 
 ## 安装 Toast Hook 时崩溃
 
@@ -54,13 +105,22 @@ Hook 安装日志、被拦截的退出调用或其他进程的日志都不足以
 
 Android 11 起可以查询系统退出记录。Android 12 起系统可能提供原生 tombstone，
 其格式是二进制 protobuf，导出为 ZIP 根目录的 `native-<时间>-<PID>.pb`，
-供开发者使用 Android tombstone 工具进一步解析。系统 trace 最多读取 512 KiB；
-过大的原生 protobuf 不导出残缺文件，并在报告中说明。
+供开发者使用 Android tombstone 工具进一步解析。单项系统 trace 最多读取 512 KiB，
+按时间从新到旧保留，合计最多 2 MiB。过大的原生 protobuf 不导出残缺文件，报告中会说明原因。
 
 系统权限、日志轮转及退出记录保留期限会影响可用证据。库名、调用位置或最后一个
 报错的模组不等于已确认的根因；仅有 SIGKILL 时也不会推断为内存不足。
 原生符号缺失时需要对应版本的符号文件，可能还需要真机复现。
 
-验证：`./gradlew :app:testDebugUnitTest`。诊断单元测试覆盖异常链、原生信号、
-内存回收、普通模组错误、旧会话及其他进程日志隔离。真机还需验证快速启动崩溃、
-原生崩溃、闪退后再次启动和日志导出。
+## 验证范围
+
+运行 `./gradlew :app:testDebugUnitTest` 可验证异常链、原生信号、会话隔离、存储重试、
+原生阶段回放、超大日志和 ZIP 限额。独立测试应用已在 Android 9、10、14 模拟器验证
+窗口创建、旋转、字体变化、返回前台和 32 MiB 日志导出，并覆盖 Android 10 的次用户和
+Android 14 的副屏。Android 14 模拟器还通过了模拟 CoreCLR 的 9 组引导测试。在 ARM64
+转译环境下使用项目自带 CoreCLR 和独立托管入口，正常返回及主动中止的时序记录均符合预期。
+
+PLR110（Android 17，ARM64，4 KiB 内存页）用隔离测试包和原版游戏 4.2 验证了首次启动、
+缓存启动、使用游戏原库和框架文件损坏后的恢复。游戏进入主菜单，内置 Launcher UI 插件加载成功，
+菜单退出后保存的日志与运行日志一致。真机还验证了系统限流后的日志恢复。未覆盖所有厂商的分身系统、
+16 KiB 内存页设备和原始故障机。判断其他设备的 SIGABRT 仍需核对相应会话的原生故障栈。

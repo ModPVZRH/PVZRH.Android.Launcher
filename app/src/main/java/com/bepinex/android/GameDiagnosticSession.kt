@@ -21,7 +21,6 @@ object GameDiagnosticSession {
     private var launchStart = 0L
     private val forcedSyncs = AtomicLong()
     private var nativeObserver: FileObserver? = null
-    private val nativeStage = Regex("""(il2cpp|unityHooks|coreclr|managedEntry) (\d+) (\d+) (ok|failed)""")
     private var firstPlugin: Long? = null
     private var interopStart: Long? = null
     @Volatile private var observing = true
@@ -57,38 +56,30 @@ object GameDiagnosticSession {
                 setProperty("device", "${Build.MANUFACTURER} ${Build.MODEL}")
                 setProperty("android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                 setProperty("abi", Build.SUPPORTED_ABIS.joinToString())
+                putAll(ProcessDiagnostics.snapshot(context))
                 setProperty("memoryAvailableAtStartBytes", memory.availMem.toString())
                 setProperty("memoryTotalBytes", memory.totalMem.toString())
             }
             val file = BepInExPaths.getGameSessionFile(packageName)
             file.parentFile?.mkdirs()
             session = data
-            write(file, data)
-            observeNative(BepInExPaths.getAppDataDir(context.filesDir, packageName))
+            checkpoint()
+            observeNative(BepInExPaths.getAppDataDir(context.filesDir, packageName), data)
         }.onFailure { BepInExLog.w("Could not record game session: ${it.message}") }
     }
 
     @Suppress("DEPRECATION") // FileObserver(File, mask) requires API 29.
-    private fun observeNative(dir: File) {
+    private fun observeNative(dir: File, data: Properties) {
         dir.mkdirs()
-        val timing = File(dir, "launcher-timing.txt")
-        timing.writeText("")
+        val timing = File(dir, NativeStartupLog.NAME)
+        timing.writeText(NativeStartupLog.header(data) + "\n")
         nativeObserver = object : FileObserver(timing.absolutePath, CLOSE_WRITE) {
             override fun onEvent(event: Int, path: String?) {
                 runCatching {
-                    // A few lines per session. Reread the complete file in case events coalesced.
-                    timing.forEachLine { line ->
-                        if (line == "libraryCache hit" || line == "libraryCache miss") {
-                            metric("il2cpp.cache", line.substringAfter(' '))
-                        }
-                        val (stage, start, duration, status) = nativeStage.matchEntire(line)?.destructured
-                            ?: return@forEachLine
-                        metric("$stage.offsetNs", (start.toLongOrNull() ?: return@forEachLine) - launchStart)
-                        metric("$stage.durationNs", duration)
-                        metric("$stage.status", status)
+                    synchronized(GameDiagnosticSession) {
+                        if (NativeStartupLog.replay(timing, data)) checkpoint()
                     }
-                    checkpoint()
-                    if (session?.getProperty("managedEntry.status") != null) stopWatching()
+                    if (data.getProperty("managedEntry.status") in setOf("ok", "failed")) stopWatching()
                 }.onFailure { android.util.Log.w("LauncherSession", "Could not read native timings", it) }
             }
         }.apply { startWatching() }
@@ -116,6 +107,19 @@ object GameDiagnosticSession {
         session?.setProperty(key, value.toString())
     }
 
+    @Synchronized fun recordDisplay(context: String, source: String, id: Int?, issue: String?) {
+        val current = session ?: return
+        val value = id?.toString() ?: "none"
+        if (current.getProperty("display.id") == value && current.getProperty("display.source") == source &&
+            current.getProperty("display.context") == context &&
+            (issue == null || current.getProperty("display.lastError") == issue)) return
+        metric("display.context", context)
+        metric("display.source", source)
+        metric("display.id", value)
+        if (issue != null) metric("display.lastError", issue)
+        if (id == null || issue != null) checkpoint()
+    }
+
     @Synchronized fun increment(key: String) {
         val current = session ?: return
         metric(key, (current.getProperty(key)?.toLongOrNull() ?: 0) + 1)
@@ -138,23 +142,48 @@ object GameDiagnosticSession {
 
     /** Native durations are measured directly. Managed log arrival times are only estimates. */
     fun observeLog(line: String) {
+        if ("(HKS)" in line && session?.getProperty("logcat.opaque") != "true") {
+            metric("logcat.opaque", true)
+            checkpoint()
+        }
+        if ("LOGS OVER PROC QUOTA" in line && session?.getProperty("logcat.dropped") != "true") {
+            metric("logcat.dropped", true)
+            checkpoint()
+        }
         if (!observing) return
         when {
-            "Generating interop assemblies" in line -> interopStart = SystemClock.elapsedRealtimeNanos()
+            "Interop assemblies up to date" in line -> {
+                metric("interopCacheHit", true)
+                checkpoint()
+            }
+            "Generating interop assemblies" in line -> {
+                interopStart = SystemClock.elapsedRealtimeNanos()
+                metric("interopStarted", true)
+                checkpoint()
+            }
             "Failed to generate Il2Cpp interop assemblies" in line -> {
                 metric("interopFailed", true)
                 checkpoint()
             }
-            "BepInEx] Loading [" in line && firstPlugin == null -> {
-                firstPlugin = SystemClock.elapsedRealtimeNanos()
-                interopStart?.let { metric("interopEstimateNs", firstPlugin!! - it) }
-            }
-            "Chainloader startup complete" in line -> {
-                val now = SystemClock.elapsedRealtimeNanos()
-                firstPlugin?.let { metric("pluginLoadEstimateNs", now - it) }
-                metric("chainloaderSignalOffsetNs", now - launchStart)
-                // This signal alone does not establish plugin success or an interactive menu.
-                observing = false
+            "BepInEx]" in line -> {
+                val start = line.indexOf('[').takeIf { it >= 0 } ?: return
+                val (key, value) = ManagedStartupLog.event(line.substring(start)) ?: return
+                if (session?.getProperty(key) == value) return
+                metric(key, value)
+                when (key) {
+                    "pluginLoadingStarted" -> {
+                        val now = SystemClock.elapsedRealtimeNanos()
+                        firstPlugin = now
+                        interopStart?.let { metric("interopEstimateNs", now - it) }
+                    }
+                    "chainloaderCompleted" -> {
+                        val now = SystemClock.elapsedRealtimeNanos()
+                        firstPlugin?.let { metric("pluginLoadEstimateNs", now - it) }
+                        metric("chainloaderSignalOffsetNs", now - launchStart)
+                        observing = false
+                        session?.let { ManagedStartupLog.recover(BepInExPaths.getLogFile(it.getProperty("game")), it) }
+                    }
+                }
                 checkpoint()
             }
         }
@@ -180,9 +209,16 @@ object GameDiagnosticSession {
         return CrashDiagnosis.hasUnityExitLog(logcat, pid, window)
     }
 
-    fun read(packageName: String): Properties = Properties().apply {
+    fun read(packageName: String, filesDir: File? = null): Properties = Properties().apply {
         runCatching {
-            BepInExPaths.getGameSessionFile(packageName).reader(Charsets.UTF_8).use { load(it) }
+            val file = BepInExPaths.getGameSessionFile(packageName)
+            if (!file.isFile || file.length() > 128 * 1024) return@runCatching
+            file.reader(Charsets.UTF_8).use { load(it) }
+            if (filesDir != null) {
+                ManagedStartupLog.recover(BepInExPaths.getLogFile(packageName), this)
+                val timing = File(BepInExPaths.getAppDataDir(filesDir, packageName), NativeStartupLog.NAME)
+                NativeStartupLog.replay(timing, this)
+            }
         }
     }
 

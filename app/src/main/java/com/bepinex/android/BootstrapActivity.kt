@@ -198,7 +198,7 @@ class BootstrapActivity : Activity() {
         // Start the registered stub via InstrumentationHooks
         updateProgress(R.string.bootstrap_status_launching, 95)
         try {
-            ensureLaunchDisplay()
+            measure("display") { ensureLaunchDisplay() }
             val launcherClass = gameContext.classLoader.loadClass(launcherClassName)
             BepInExLog.i("Starting game launcher: ${launcherClass.name}")
             measure("fusionSetup") { initializeFusion() }
@@ -226,20 +226,12 @@ class BootstrapActivity : Activity() {
         }
     }
 
-    /**
-     * ActivityThread crashes deep inside ContextImpl when a task is launched
-     * with an invalid display id (common in clones, secondary users and OEM
-     * split-screen implementations). Fail before Unity is touched so the
-     * launcher can report a useful error and the process stays recoverable.
-     */
+    /** Check the actual launch window before handing off to the game. */
     private fun ensureLaunchDisplay() {
-        val manager = getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
-            ?: throw IllegalStateException("Display service is unavailable")
-        val display = manager.getDisplay(android.view.Display.DEFAULT_DISPLAY)
-            ?: throw IllegalStateException(
-                "No default display is available. Exit split-screen/clone mode and retry."
-            )
-        BepInExLog.i("Launch display: id=${display.displayId}, state=${display.state}")
+        val display = GameDisplay.resolve(baseContext, applicationContext, this)
+            ?: throw IllegalStateException("No valid display is available for the game window.")
+        GameDiagnosticSession.metric("display.launchId", display.displayId)
+        BepInExLog.i("Launch display: id=${display.displayId}")
     }
 
     private fun installBaseHooks(gameContext: Context, targetPackage: String) {
@@ -784,6 +776,7 @@ class BootstrapActivity : Activity() {
         lease?.close()
         lease = null
         GameDiagnosticSession.metric("bootstrapFailed", true)
+        GameDiagnosticSession.metric("bootstrapFailure", message.take(1024))
         GameDiagnosticSession.checkpoint()
         if (error != null) BepInExLog.e(message, error) else BepInExLog.e(message)
         runOnMainThread {

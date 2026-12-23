@@ -47,7 +47,6 @@ import com.bepinex.android.update.CrashDialog
 import com.bepinex.android.update.openUpdateUrl
 import kotlinx.coroutines.*
 import java.io.File
-import java.io.RandomAccessFile
 
 private fun isCompleteTranslationLocale(locale: Locale?): Boolean {
     val language = locale?.language?.lowercase(Locale.ROOT) ?: return false
@@ -105,6 +104,7 @@ class MainActivity : ComponentActivity() {
 
     // Crash detection state
     private var crashMonitorJob: Job? = null
+    private var exportJob: Job? = null
     private var gameProcessAlive by mutableStateOf(false)
     private var gameProcessStartedAtMillis = 0L
     private var showCrashDialog by mutableStateOf(false)
@@ -538,8 +538,15 @@ class MainActivity : ComponentActivity() {
         if (frameworkJob?.isActive == true) return
         frameworkJob = scope.launch {
             try {
-                val ready = withContext(Dispatchers.IO) { fileExtractor.isFrameworkReady(packageName) }
+                val ready = withContext(Dispatchers.IO) {
+                    if (GameStorage.awaitReady(packageName)) fileExtractor.isFrameworkReady(packageName) else null
+                }
                 if (selectedGame?.packageName != packageName) return@launch
+                if (ready == null) {
+                    isFrameworkReady = false
+                    extractionError = getString(R.string.game_storage_unavailable)
+                    return@launch
+                }
                 isFrameworkReady = ready
                 extractionError = null
                 if (ready) return@launch
@@ -669,25 +676,35 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) { }
 
         return try {
-            val dirs = File("/proc").listFiles { file ->
-                file.isDirectory && file.name.all { it.isDigit() }
-            } ?: return true
-            dirs.any { dir ->
-                val cmdline = File(dir, "cmdline")
-                if (!cmdline.canRead()) return@any false
-                val text = cmdline.readBytes().toString(Charsets.UTF_8)
-                    .replace('\u0000', ' ')
-                    .trim()
-                text == expected || text.startsWith("$expected ")
+            java.nio.file.Files.newDirectoryStream(File("/proc").toPath()).use { dirs ->
+                val buffer = ByteArray(expected.length + 1)
+                dirs.any { dir ->
+                    if (!dir.fileName.toString().all { it.isDigit() }) return@any false
+                    val cmdline = dir.resolve("cmdline").toFile()
+                    if (!cmdline.canRead()) return@any false
+                    val count = try {
+                        cmdline.inputStream().use { it.read(buffer) }
+                    } catch (_: java.io.IOException) {
+                        // An unrelated process can disappear between enumeration and opening cmdline.
+                        return@any false
+                    }
+                    count >= expected.length && String(buffer, 0, expected.length, Charsets.UTF_8) == expected &&
+                        (count == expected.length || buffer.last() == 0.toByte() || buffer.last() == ' '.code.toByte())
+                }
             }
         } catch (_: Exception) {
             true
         }
     }
 
-    private fun captureCrashInfo(packageName: String, minimumStartedAt: Long = gameProcessStartedAtMillis): CrashInfo? {
+    private fun captureCrashInfo(
+        packageName: String,
+        minimumStartedAt: Long = gameProcessStartedAtMillis,
+        records: List<ProcessExitDiagnostics.ExitRecord>? = null,
+        systemLog: String? = null
+    ): CrashInfo? {
         return try {
-            val recordedSession = GameDiagnosticSession.read(packageName)
+            val recordedSession = GameDiagnosticSession.read(packageName, filesDir)
             val session = if ((recordedSession.getProperty("startedAt")?.toLongOrNull() ?: 0L) >= minimumStartedAt)
                 recordedSession else java.util.Properties()
             val started = session.getProperty("startedAt")?.toLongOrNull() ?: minimumStartedAt
@@ -699,19 +716,19 @@ class MainActivity : ComponentActivity() {
                 BepInExPaths.getLogcatCaptureArchiveFile(packageName),
                 BepInExPaths.getLogcatCaptureFile(packageName)
             ).joinToString("\n") { readLogTail(it) }
-            val exitRecord = ProcessExitDiagnostics.read(
-                context = this,
-                sinceMillis = started,
-                processName = "${this.packageName}:game"
-            ).firstOrNull { record ->
-                session.getProperty("pid")?.toIntOrNull()?.let { it == record.pid } ?: true
+            val gameProcess = "${this.packageName}:game"
+            val exitRecord = (records ?: ProcessExitDiagnostics.read(
+                context = this, sinceMillis = started, processName = gameProcess
+            )).firstOrNull { record ->
+                record.timestamp >= started && record.processName == gameProcess &&
+                    (session.getProperty("pid")?.toIntOrNull()?.let { it == record.pid } ?: true)
             }
             val pid = session.getProperty("pid")?.toIntOrNull() ?: exitRecord?.pid ?: 0
             val javaCrash = freshTail(BepInExPaths.getJavaCrashFile(packageName), 512 * 1024).trim()
                 .takeIf { pid > 0 && it.lineSequence().any { line -> line == "process=$pid" } }.orEmpty()
             val logcatText = CrashDiagnosis.selectSessionLogcat(
-                capturedLogcat + "\n" + dumpGameLogcat(), pid, "${this.packageName}:game", started
-            ).lines().distinct().joinToString("\n")
+                capturedLogcat + "\n" + (systemLog ?: DiagnosticLogs.gameLogcat()), pid, gameProcess, started
+            )
             val unityRequestedExit = exitRecord?.let {
                 GameDiagnosticSession.matchesUnityExit(session, it.pid, it.timestamp, logcatText)
             } == true
@@ -729,93 +746,43 @@ class MainActivity : ComponentActivity() {
                 CrashDiagnosis.Kind.INITIALIZATION -> R.string.crash_reason_initialization
                 CrashDiagnosis.Kind.UNKNOWN -> return null
             })
-            val log = buildString {
-                appendLine("=== Crash diagnosis ===")
-                appendLine(reason)
-                appendLine(diagnosis.evidence())
-                appendLine(getString(R.string.crash_evidence_hint))
-                appendLine()
-                appendLine("--- Session ---")
-                session.stringPropertyNames().sorted().forEach { appendLine("$it=${session.getProperty(it)}") }
+            val sections = buildList {
+                add("=== Crash diagnosis ===")
+                add(reason)
+                add(diagnosis.evidence())
+                add(getString(R.string.crash_evidence_hint))
+                add("\n--- Session ---")
+                session.stringPropertyNames().sorted().forEach { add("$it=${session.getProperty(it)}") }
                 if (exitRecord != null) {
-                    appendLine("\n--- Android process exit ---")
-                    appendLine(exitRecord.format())
+                    add("\n--- Android process exit ---")
+                    add(exitRecord.format())
                 }
                 if (javaCrash.isNotBlank()) {
-                    appendLine("\n--- Java uncaught exception ---")
-                    appendLine(javaCrash)
+                    add("\n--- Java uncaught exception ---")
+                    add(javaCrash)
                 }
-                appendLine("\n--- Game logcat (bounded tail; includes bootstrap/native context) ---")
-                appendLine(logcatText.ifBlank { "No logcat available for this session." })
+                add("\n--- Game logcat (bounded tail; includes bootstrap/native context) ---")
+                add(logcatText.ifBlank { "No logcat available for this session." })
                 if (bepinexLog.isNotBlank()) {
-                    appendLine("\n--- BepInEx context (errors here alone do not establish the crash cause) ---")
-                    appendLine(bepinexLog)
+                    add("\n--- BepInEx context (errors here alone do not establish the crash cause) ---")
+                    add(bepinexLog)
                 }
-            }.trimEnd()
+            }
             runCatching {
-                BepInExPaths.getCrashReportFile(packageName).writeText(log)
+                BepInExPaths.getCrashReportFile(packageName).bufferedWriter().use { writer ->
+                    sections.forEach { writer.appendLine(it) }
+                }
             }.onFailure { BepInExLog.w("Could not save crash report: ${it.message}") }
-            CrashInfo(signal = listOfNotNull(reason, diagnosis.exception ?: diagnosis.signal).joinToString("\n"), log = log)
+            val detail = (diagnosis.exception ?: diagnosis.signal)?.let { LogMemoryLimits.preview(it, 256) }
+            CrashInfo(signal = listOfNotNull(reason, detail).joinToString("\n"), log = DiagnosticLogs.reportPreview(sections))
         } catch (error: Exception) {
             BepInExLog.e("Crash diagnostics failed", error)
             null
         }
     }
 
-    private fun readLogTail(file: File, maxBytes: Int = 256 * 1024): String {
-        if (!file.isFile) return ""
-        val length = file.length()
-        if (length <= 0L) return ""
-        return RandomAccessFile(file, "r").use { raf ->
-            val start = (length - maxBytes).coerceAtLeast(0L)
-            raf.seek(start)
-            val bytes = ByteArray((length - start).toInt())
-            raf.readFully(bytes)
-            var text = String(bytes, Charsets.UTF_8)
-            if (start > 0L) {
-                val newline = text.indexOf('\n')
-                if (newline >= 0) text = text.substring(newline + 1)
-            }
-            text
-        }
-    }
-
-    private fun dumpGameLogcat(): String {
-        val regular = readCommand(
-            arrayOf(
-                "logcat", "-b", "main", "-b", "system", "-b", "crash",
-                "-d", "-v", "epoch", "-t", "4000", "*:V"
-            )
-        )
-        val crash = readCommand(
-            arrayOf("logcat", "-b", "crash", "-d", "-v", "epoch", "-t", "2000")
-        )
-        return listOf(regular, crash).filter { it.isNotBlank() }.joinToString("\n")
-    }
-
-    private fun readCommand(command: Array<String>): String = try {
-        Runtime.getRuntime().exec(command).inputStream.bufferedReader().use { it.readText() }
-    } catch (_: Exception) {
-        ""
-    }
-
-    private fun findLauncherGamePid(): String? {
-        val expected = "$packageName:game"
-        return try {
-            File("/proc").listFiles { file ->
-                file.isDirectory && file.name.all { it.isDigit() }
-            }?.firstOrNull { dir ->
-                val cmdline = File(dir, "cmdline")
-                if (!cmdline.canRead()) return@firstOrNull false
-                val text = cmdline.readBytes().toString(Charsets.UTF_8)
-                    .replace('\u0000', ' ')
-                    .trim()
-                text == expected || text.startsWith("$expected ")
-            }?.name
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private fun readLogTail(file: File, maxBytes: Int = 256 * 1024): String =
+        runCatching { BoundedTextFile.read(file, maxBytes.toLong()).text }.getOrDefault("")
 
     // Settings actions
 
@@ -893,216 +860,17 @@ class MainActivity : ComponentActivity() {
     // Log export
 
     private fun onExportLogs() {
-        scope.launch(Dispatchers.IO) {
+        if (exportJob?.isActive == true) return
+        exportJob = scope.launch(Dispatchers.IO) {
             try {
-                val extDir = getExternalFilesDir(null) ?: filesDir
-                val launcherLog = File(extDir, "bepinex_launcher.log")
-                val gamePackages = listOfNotNull(
-                    selectedGame?.packageName,
-                    "com.LanPiaoPiao.PlantsVsZombiesRH",
-                    "com.LanPiaoPiao.PlantsVsZombiesRHMod"
-                ).distinct()
-
-                val exitInfoFile = File(extDir, "application_exit_info.txt")
+                val gamePackages = (listOfNotNull(selectedGame?.packageName) +
+                    GameDetector.SUPPORTED_PACKAGES).distinct()
                 val exitRecords = ProcessExitDiagnostics.read(this@MainActivity)
-                exitInfoFile.writeText(
-                    ProcessExitDiagnostics.format(exitRecords).ifBlank {
-                        "No process exit information available (requires Android 11 or newer)."
-                    }
-                )
-
-                // Capture launcher process logcat
-                val logcatFile = File(extDir, "logcat.txt")
-                if (!logcatFile.isFile) {
-                    try {
-                        val pid = android.os.Process.myPid()
-                        val process = Runtime.getRuntime().exec(
-                            arrayOf("logcat", "-d", "-v", "threadtime", "--pid=$pid")
-                        )
-                        val output = process.inputStream.bufferedReader().readText()
-                        process.waitFor()
-                        logcatFile.writeText(output)
-                    } catch (e: Exception) {
-                        logcatFile.writeText("Failed to capture logcat: ${e.message}")
-                    }
-                }
-
-                // Capture game process logcat (Unity, BepInEx, crash)
-                val gameLogcatFile = File(extDir, "game_logcat.txt")
-                try {
-                    val output = dumpGameLogcat()
-                    gameLogcatFile.writeText(output.ifEmpty { "No game-related logs found" })
-                } catch (e: Exception) {
-                    gameLogcatFile.writeText("Failed to capture game logcat: ${e.message}")
-                }
-
-                // Capture crash logcat
-                val crashLogcatFile = File(extDir, "crash_logcat.txt")
-                try {
-                    val process = Runtime.getRuntime().exec(arrayOf("logcat", "-b", "crash", "-d", "-v", "threadtime"))
-                    val output = process.inputStream.bufferedReader().readText()
-                    process.waitFor()
-                    crashLogcatFile.writeText(output)
-                } catch (e: Exception) {
-                    crashLogcatFile.writeText("Failed to capture crash logcat: ${e.message}")
-                }
-
-                // Capture Unity log files from game directory
-                val unityLogFile = File(extDir, "unity_logs.txt")
-                try {
-                    val logNames = setOf(
-                        "main.log", "il2cpp.log", "LogOutput.log", "bepinexlogoutput.log",
-                        "BepInExLogOutput.log", "output_log.txt", "player.log"
-                    )
-                    val sb = StringBuilder()
-                    for (pkg in gamePackages) {
-                        val gameRoot = java.io.File("/storage/emulated/0/PVZRH_Launcher/$pkg")
-                        if (gameRoot.exists()) {
-                            gameRoot.walkTopDown()
-                                .filter { it.isFile && it.length() <= 1024 * 1024 && logNames.contains(it.name) }
-                                .forEach { file ->
-                                    sb.appendLine("=== ${file.absolutePath} ===")
-                                    try { sb.appendLine(file.readText()) } catch (_: Exception) {}
-                                    sb.appendLine()
-                                }
-                        }
-                    }
-                    unityLogFile.writeText(sb.toString().ifEmpty { "No Unity log files found" })
-                } catch (e: Exception) {
-                    unityLogFile.writeText("Failed to capture Unity logs: ${e.message}")
-                }
-
-                // Capture tombstones
-                val tombstoneFile = File(extDir, "tombstones.txt")
-                try {
-                    val process = Runtime.getRuntime().exec(arrayOf("ls", "-lt", "/data/tombstones/"))
-                    val output = process.inputStream.bufferedReader().readText()
-                    process.waitFor()
-                    val sb = StringBuilder()
-                    sb.appendLine(output)
-                    val lines = output.lines().filter { it.contains("tombstone") }
-                    for (line in lines.take(3)) {
-                        val parts = line.trim().split("\\s+".toRegex())
-                        if (parts.isNotEmpty()) {
-                            val name = parts.last()
-                            try {
-                                val pull = Runtime.getRuntime().exec(arrayOf("cat", "/data/tombstones/$name"))
-                                val content = pull.inputStream.bufferedReader().readText()
-                                pull.waitFor()
-                                sb.appendLine("\n=== $name ===")
-                                sb.appendLine(content)
-                            } catch (_: Exception) {}
-                        }
-                    }
-                    tombstoneFile.writeText(sb.toString())
-                } catch (e: Exception) {
-                    tombstoneFile.writeText("Failed to capture tombstones: ${e.message}")
-                }
-
-                // Capture BepInEx plugin logs
-                val bepinexLogFile = File(extDir, "bepinex_plugin_logs.txt")
-                try {
-                    val sb = StringBuilder()
-                    for (pkg in gamePackages) {
-                        val logFile = java.io.File("/storage/emulated/0/PVZRH_Launcher/$pkg/BepInEx/LogOutput.log")
-                        if (logFile.exists() && logFile.length() <= 2 * 1024 * 1024) {
-                            sb.appendLine("=== ${logFile.absolutePath} ===")
-                            try { sb.appendLine(logFile.readText()) } catch (_: Exception) {}
-                            sb.appendLine()
-                        }
-                    }
-                    bepinexLogFile.writeText(sb.toString().ifEmpty { "No BepInEx LogOutput.log found" })
-                } catch (e: Exception) {
-                    bepinexLogFile.writeText("Failed to capture BepInEx logs: ${e.message}")
-                }
-
-                // Zip all logs
-                val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
-                    .format(java.util.Date())
-                val zipFile = File(cacheDir, "pvzrh_logs_$timestamp.zip")
+                val systemLog = DiagnosticLogs.gameLogcat()
                 if (!isLauncherGameProcessRunning()) {
-                    gamePackages.forEach { captureCrashInfo(it, minimumStartedAt = 0L) }
+                    gamePackages.forEach { captureCrashInfo(it, 0L, exitRecords, systemLog) }
                 }
-                java.util.zip.ZipOutputStream(zipFile.outputStream().buffered()).use { zos ->
-                    exitRecords.forEach { record ->
-                        record.nativeTrace?.let { bytes ->
-                            zos.putNextEntry(java.util.zip.ZipEntry("native-${record.timestamp}-${record.pid}.pb"))
-                            zos.write(bytes)
-                            zos.closeEntry()
-                        }
-                    }
-                    if (launcherLog.exists()) {
-                        zos.putNextEntry(java.util.zip.ZipEntry("bepinex_launcher.log"))
-                        launcherLog.inputStream().copyTo(zos)
-                        zos.closeEntry()
-                    }
-                    if (logcatFile.exists()) {
-                        zos.putNextEntry(java.util.zip.ZipEntry("logcat.txt"))
-                        logcatFile.inputStream().copyTo(zos)
-                        zos.closeEntry()
-                    }
-                    if (gameLogcatFile.exists()) {
-                        zos.putNextEntry(java.util.zip.ZipEntry("game_logcat.txt"))
-                        gameLogcatFile.inputStream().copyTo(zos)
-                        zos.closeEntry()
-                    }
-                    if (crashLogcatFile.exists()) {
-                        zos.putNextEntry(java.util.zip.ZipEntry("crash_logcat.txt"))
-                        crashLogcatFile.inputStream().copyTo(zos)
-                        zos.closeEntry()
-                    }
-                    if (unityLogFile.exists()) {
-                        zos.putNextEntry(java.util.zip.ZipEntry("unity_logs.txt"))
-                        unityLogFile.inputStream().copyTo(zos)
-                        zos.closeEntry()
-                    }
-                    if (tombstoneFile.exists()) {
-                        zos.putNextEntry(java.util.zip.ZipEntry("tombstones.txt"))
-                        tombstoneFile.inputStream().copyTo(zos)
-                        zos.closeEntry()
-                    }
-                    if (bepinexLogFile.exists()) {
-                        zos.putNextEntry(java.util.zip.ZipEntry("bepinex_plugin_logs.txt"))
-                        bepinexLogFile.inputStream().copyTo(zos)
-                        zos.closeEntry()
-                    }
-                    val launcherLogcatArchive = File(extDir, "logcat.1.txt")
-                    if (launcherLogcatArchive.exists()) {
-                        zos.putNextEntry(java.util.zip.ZipEntry("logcat.1.txt"))
-                        launcherLogcatArchive.inputStream().copyTo(zos)
-                        zos.closeEntry()
-                    }
-                    for (name in listOf("launcher_java_crash.txt", "launcher_java_crash_previous.txt")) {
-                        val source = File(extDir, name)
-                        if (!source.isFile) continue
-                        zos.putNextEntry(java.util.zip.ZipEntry(name))
-                        source.inputStream().use { it.copyTo(zos) }
-                        zos.closeEntry()
-                    }
-                    if (exitInfoFile.exists()) {
-                        zos.putNextEntry(java.util.zip.ZipEntry("application_exit_info.txt"))
-                        exitInfoFile.inputStream().copyTo(zos)
-                        zos.closeEntry()
-                    }
-                    for (gamePackage in gamePackages) {
-                        val prefix = "game-sidecar/$gamePackage"
-                        val sidecars = listOf(
-                            "crash-report.txt" to BepInExPaths.getCrashReportFile(gamePackage),
-                            "launcher-session.txt" to BepInExPaths.getGameSessionFile(gamePackage),
-                            "logcat-capture.txt" to BepInExPaths.getLogcatCaptureFile(gamePackage),
-                            "logcat-capture.1.txt" to BepInExPaths.getLogcatCaptureArchiveFile(gamePackage),
-                            "logcat-capture-previous.txt" to BepInExPaths.getPreviousLogcatCaptureFile(gamePackage),
-                            "java-crash.txt" to BepInExPaths.getJavaCrashFile(gamePackage),
-                            "java-crash-previous.txt" to BepInExPaths.getPreviousJavaCrashFile(gamePackage)
-                        )
-                        for ((name, source) in sidecars) {
-                            if (!source.isFile) continue
-                            zos.putNextEntry(java.util.zip.ZipEntry("$prefix/$name"))
-                            source.inputStream().use { it.copyTo(zos) }
-                            zos.closeEntry()
-                        }
-                    }
-                }
+                val zipFile = LogExporter.export(this@MainActivity, gamePackages, exitRecords, systemLog)
 
                 // Share via system intent
                 withContext(Dispatchers.Main) {

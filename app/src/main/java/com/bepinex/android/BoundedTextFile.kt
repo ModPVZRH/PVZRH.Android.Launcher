@@ -22,11 +22,12 @@ object BoundedTextFile {
     )
 
     fun read(file: File, limitBytes: Long = LIMIT_BYTES): Snapshot {
+        require(limitBytes in 1..2L * 1024 * 1024)
         if (!file.isFile) return Snapshot("", truncated = false, fileLength = 0L, exists = false)
         val length = file.length()
         if (length <= limitBytes) {
             return Snapshot(
-                text = if (length == 0L) "" else decodeTail(readRange(file, 0L, length), skipPartialLine = false),
+                text = if (length == 0L) "" else decodeTail(readRange(file, 0L, length, limitBytes), skipPartialLine = false),
                 truncated = false,
                 fileLength = length,
                 exists = true
@@ -34,7 +35,7 @@ object BoundedTextFile {
         }
         val start = length - limitBytes
         return Snapshot(
-            text = decodeTail(readRange(file, start, length), skipPartialLine = startsMidLine(file, start)),
+            text = decodeTail(readRange(file, start, length, limitBytes), skipPartialLine = startsMidLine(file, start)),
             truncated = true,
             fileLength = length,
             exists = true
@@ -47,6 +48,7 @@ object BoundedTextFile {
      * tail again.
      */
     class Follower(private val limitBytes: Long = LIMIT_BYTES) {
+        init { require(limitBytes in 1..2L * 1024 * 1024) }
         private var path: String? = null
         private var consumed = -1L
         private var window = ByteArray(0)
@@ -63,7 +65,7 @@ object BoundedTextFile {
             if (length == consumed) return snapshot
             val delta = length - consumed
             if (delta > limitBytes) return replaceTail(file, length)
-            val added = readRange(file, consumed, length)
+            val added = readRange(file, consumed, length, limitBytes)
             val combined = if (window.isEmpty()) added else window + added
             val limit = limitBytes.toInt()
             val partial = combined.size > limit && combined[combined.size - limit - 1] != LINE_FEED
@@ -92,7 +94,7 @@ object BoundedTextFile {
                 return snapshot
             }
             val start = if (length > limitBytes) length - limitBytes else 0L
-            val bytes = readRange(file, start, length)
+            val bytes = readRange(file, start, length, limitBytes)
             return store(file, length, bytes, skipPartialLine = startsMidLine(file, start))
         }
 
@@ -118,9 +120,12 @@ object BoundedTextFile {
         }
     }
 
-    fun readRange(file: File, start: Long, endExclusive: Long): ByteArray {
+    fun readRange(file: File, start: Long, endExclusive: Long): ByteArray =
+        readRange(file, start, endExclusive, LIMIT_BYTES)
+
+    private fun readRange(file: File, start: Long, endExclusive: Long, limitBytes: Long): ByteArray {
         if (endExclusive <= start) return ByteArray(0)
-        val count = (endExclusive - start).coerceAtMost(LIMIT_BYTES).toInt()
+        val count = (endExclusive - start).coerceAtMost(limitBytes).toInt()
         RandomAccessFile(file, "r").use { raf ->
             raf.seek(start.coerceAtLeast(0L))
             val buffer = ByteArray(count)

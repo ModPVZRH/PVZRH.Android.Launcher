@@ -11,6 +11,7 @@ import java.util.Date
 /** Reads the OS-owned exit record, which survives native crashes and process death. */
 object ProcessExitDiagnostics {
     private const val MAX_TRACE_BYTES = 512 * 1024
+    private const val TOTAL_TRACE_BYTES = 2 * 1024 * 1024
 
     data class ExitRecord(
         val processName: String,
@@ -54,12 +55,16 @@ object ProcessExitDiagnostics {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
         return try {
             val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            var remaining = TOTAL_TRACE_BYTES
             activityManager.getHistoricalProcessExitReasons(context.packageName, 0, maxRecords)
                 .asSequence()
                 .filter { it.timestamp >= sinceMillis }
                 .filter { processName == null || it.processName == processName }
+                .sortedByDescending { it.timestamp }
                 .map { info ->
-                    val trace = readTrace(info)
+                    val trace = if (remaining >= MAX_TRACE_BYTES) {
+                        readTrace(info) { remaining -= it }
+                    } else "Older system trace omitted to limit memory use." to null
                     ExitRecord(
                         processName = info.processName,
                         timestamp = info.timestamp,
@@ -74,15 +79,11 @@ object ProcessExitDiagnostics {
                         nativeTrace = trace.second
                     )
                 }
-                .sortedByDescending { it.timestamp }
                 .toList()
         } catch (_: Throwable) {
             emptyList()
         }
     }
-
-    fun format(records: List<ExitRecord>): String = records
-        .joinToString("\n\n====================\n\n") { it.format() }
 
     fun writeNativeTraces(directory: File, records: List<ExitRecord>) {
         records.forEach { record ->
@@ -93,7 +94,7 @@ object ProcessExitDiagnostics {
         }
     }
 
-    private fun readTrace(info: ApplicationExitInfo): Pair<String, ByteArray?> {
+    private fun readTrace(info: ApplicationExitInfo, account: (Int) -> Unit): Pair<String, ByteArray?> {
         return try {
             info.traceInputStream?.use { input ->
                 val output = ByteArrayOutputStream()
@@ -110,9 +111,11 @@ object ProcessExitDiagnostics {
                     if (truncated) {
                         "Native tombstone exceeded $MAX_TRACE_BYTES bytes; incomplete protobuf omitted." to null
                     } else {
+                        account(output.size())
                         "Native tombstone is binary protobuf; see native-${info.timestamp}-${info.pid}.pb in the exported logs." to output.toByteArray()
                     }
                 } else {
+                    account(output.size())
                     (output.toString(Charsets.UTF_8.name()) +
                         if (truncated) "\n[trace truncated at $MAX_TRACE_BYTES bytes]" else "") to null
                 }

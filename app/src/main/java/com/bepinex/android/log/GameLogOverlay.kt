@@ -3,8 +3,6 @@ package com.bepinex.android.log
 import android.app.Activity
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -13,9 +11,13 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.bepinex.android.BoundedTextFile
+import androidx.core.view.doOnDetach
+import com.bepinex.android.BepInExPaths
 import java.io.File
-import java.util.ArrayDeque
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * Floating FAB + log panel added directly to the game Activity's DecorView.
@@ -24,15 +26,14 @@ import java.util.ArrayDeque
 object GameLogOverlay {
 
     private const val MAX_LOG_LINES = 400
-    private val handler = Handler(Looper.getMainLooper())
     private var fab: View? = null
     private var panel: View? = null
     private var panelVisible = false
-    private var pollJob: Runnable? = null
+    private var pollJob: Job? = null
 
     fun show(activity: Activity, packageName: String, logFile: File? = null, showPanel: Boolean = false, showFab: Boolean = true) {
         val decorView = activity.window?.decorView as? ViewGroup ?: return
-        val resolvedLogFile = logFile ?: File("/storage/emulated/0/PVZRH_Launcher/$packageName/BepInEx/LogOutput.log")
+        val resolvedLogFile = logFile ?: BepInExPaths.getLogFile(packageName)
 
         // Remove old if any
         remove(decorView)
@@ -305,9 +306,9 @@ object GameLogOverlay {
                     if (isDragging) {
                         // Move via margins
                         val newLeft = (downFabX + dx).toInt().coerceIn(0,
-                            decorView.width - fabSize)
+                            (decorView.width - fabSize).coerceAtLeast(0))
                         val newBottom = (downFabY - dy).toInt().coerceIn(0,
-                            decorView.height - fabSize)
+                            (decorView.height - fabSize).coerceAtLeast(0))
                         fabParams.leftMargin = newLeft
                         fabParams.bottomMargin = newBottom
                         fabParams.gravity = Gravity.BOTTOM or Gravity.START
@@ -346,63 +347,34 @@ object GameLogOverlay {
             panelContainer.visibility = View.VISIBLE
         }
 
-        // Poll log
-        var lastSize = 0L
-        val logLines = ArrayDeque<String>(MAX_LOG_LINES)
-        pollJob = object : Runnable {
-            override fun run() {
-                try {
-                    if (resolvedLogFile.isFile) {
-                        val length = resolvedLogFile.length()
-                        if (length < lastSize) {
-                            logLines.clear()
-                            lastSize = 0L
-                            logTextView.text = ""
-                        }
-                        if (length > lastSize) {
-                            val start = if (length - lastSize > BoundedTextFile.LIMIT_BYTES) {
-                                logLines.clear()
-                                length - BoundedTextFile.LIMIT_BYTES
-                            } else {
-                                lastSize
-                            }
-                            val text = BoundedTextFile.decodeTail(
-                                BoundedTextFile.readRange(resolvedLogFile, start, length),
-                                skipPartialLine = BoundedTextFile.startsMidLine(resolvedLogFile, start)
-                            )
-                            val newLines = text.lines().filter { it.isNotBlank() }
-                            if (newLines.isNotEmpty()) {
-                                for (line in newLines) {
-                                    if (logLines.size >= MAX_LOG_LINES) logLines.removeFirst()
-                                    logLines.addLast(line)
-                                }
-                                logTextView.setText(
-                                    LogColorizer.spannable(logLines),
-                                    TextView.BufferType.SPANNABLE
-                                )
-                                jumpToBottom()
-                            }
-                            lastSize = length
-                        }
-                    }
-                } catch (_: Exception) { }
-                handler.postDelayed(this, 500)
+        pollJob = CoroutineScope(Dispatchers.Main).launch {
+            overlayLog(resolvedLogFile, MAX_LOG_LINES).collect { lines ->
+                if (lines.isEmpty()) logTextView.text = "Waiting for logs…"
+                else {
+                    logTextView.setText(LogColorizer.spannable(lines), TextView.BufferType.SPANNABLE)
+                    jumpToBottom()
+                }
             }
         }
-        handler.postDelayed(pollJob!!, 500)
+        panelContainer.doOnDetach {
+            if (panel === it) {
+                pollJob?.cancel()
+                pollJob = null
+                panel = null
+                fab = null
+            }
+        }
     }
 
     fun remove(decorView: ViewGroup? = null) {
-        pollJob?.let { handler.removeCallbacks(it) }
+        pollJob?.cancel()
         pollJob = null
         panelVisible = false
-        panel?.let { dv ->
-            (dv.parent as? ViewGroup)?.removeView(dv)
-        }
-        fab?.let { dv ->
-            (dv.parent as? ViewGroup)?.removeView(dv)
-        }
+        val attached = listOfNotNull(panel, fab)
         panel = null
         fab = null
+        attached.forEach { dv ->
+            (dv.parent as? ViewGroup)?.removeView(dv)
+        }
     }
 }

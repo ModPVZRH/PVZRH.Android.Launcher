@@ -12,10 +12,11 @@ internal object LogMemoryLimits {
     const val MAX_CHARACTERS = 256 * 1024
     const val MAX_ENTRY_CHARACTERS = 8 * 1024
 
-    fun preview(text: String): String {
-        if (text.length <= MAX_ENTRY_CHARACTERS) return text
+    fun preview(text: String, limit: Int = MAX_ENTRY_CHARACTERS): String {
+        if (text.length <= limit) return text
         val suffix = " … [truncated]"
-        var end = MAX_ENTRY_CHARACTERS - suffix.length
+        require(limit > suffix.length)
+        var end = limit - suffix.length
         if (text[end - 1].isHighSurrogate() && text[end].isLowSurrogate()) end--
         return text.substring(0, end) + suffix
     }

@@ -201,9 +201,19 @@ static int il2cpp_init_hook(char *domain_name)
     __android_log_write(ANDROID_LOG_INFO, "FusionB", "hook destroyed (one-shot)");
 
     /* 2. Call the real il2cpp_init (goes through Dobby's trampoline) */
+    StartupTiming runtime("il2cppInit");
     int result = il2cpp_init(domain_name);
+    char initResult[64];
+    snprintf(initResult, sizeof(initResult), "il2cppInitResult %d", result);
+    record_startup_timing(initResult);
+    runtime.finish(result > 0);
     { char buf[64]; snprintf(buf, sizeof(buf), "real il2cpp_init returned %d", result);
       __android_log_write(ANDROID_LOG_INFO, "FusionB", buf); }
+
+    if (result <= 0) {
+        LOGE("IL2CPP initialization failed (%d), skipping managed startup", result);
+        return result;
+    }
 
     /* 3. Set env vars for BepInEx 鈥?use libmain override paths */
     const char *il2cppPath = libmain_get_override_il2cpp_path();

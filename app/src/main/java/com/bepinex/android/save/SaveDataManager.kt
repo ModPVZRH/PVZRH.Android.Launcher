@@ -82,7 +82,7 @@ object SaveDataManager {
             if (!hasShizukuPermission()) return SaveStatus.NEED_PERMISSION
             return withContext(Dispatchers.IO) {
                 try {
-                    val filesPath = "/sdcard/Android/data/$packageName/files"
+                    val filesPath = getGameExternalFilesDir(packageName).absolutePath
                     val (success, output) = ShizukuShell.exec("ls -A \"$filesPath\"")
                     if (!success) return@withContext SaveStatus.NOT_FOUND
                     val names = output.trim().split("\n")
@@ -147,10 +147,11 @@ object SaveDataManager {
     }
 
     private fun g2lBackupViaShizuku(packageName: String): Result<Int> = runCatching {
-        val destPath = toShizukuPath(getG2LDir(packageName))
+        // Shizuku may run as a different Android user. Keep the caller's explicit storage root.
+        val destPath = getG2LDir(packageName).absolutePath
         ShizukuShell.execOrThrow("rm -rf \"$destPath\" && mkdir -p \"$destPath\"")
 
-        val filesSrc = "/sdcard/Android/data/$packageName/files"
+        val filesSrc = getGameExternalFilesDir(packageName).absolutePath
         copyTopLevelViaShizuku(filesSrc, destPath)
 
         countFiles(getG2LDir(packageName))
@@ -272,8 +273,8 @@ object SaveDataManager {
         sourceDir: File,
         payloadDir: File
     ): Result<Int> = runCatching {
-        val srcPath = toShizukuPath(payloadDir)
-        val filesDest = "/sdcard/Android/data/$packageName/files"
+        val srcPath = payloadDir.absolutePath
+        val filesDest = getGameExternalFilesDir(packageName).absolutePath
 
         ShizukuShell.execOrThrow("mkdir -p \"$filesDest\"")
         copyTopLevelViaShizuku(srcPath, filesDest)
@@ -297,7 +298,7 @@ object SaveDataManager {
         if (sourceDir == payloadDir) return
         val playerData = File(sourceDir, "playerData.json")
         if (playerData.exists()) {
-            ShizukuShell.execOrThrow("cp \"${toShizukuPath(playerData)}\" \"$filesDest/playerData.json\"")
+            ShizukuShell.execOrThrow("cp \"${playerData.absolutePath}\" \"$filesDest/playerData.json\"")
         }
     }
 
@@ -425,18 +426,6 @@ object SaveDataManager {
         }
 
         countFiles(filesDest)
-    }
-
-    private fun toShizukuPath(file: File): String {
-        val externalRoot = Environment.getExternalStorageDirectory().absolutePath
-        val absolutePath = file.absolutePath
-        return if (absolutePath == externalRoot) {
-            "/sdcard"
-        } else if (absolutePath.startsWith("$externalRoot/")) {
-            "/sdcard" + absolutePath.removePrefix(externalRoot)
-        } else {
-            absolutePath
-        }
     }
 
     fun getLauncherSavesDir(context: Context): File = File(context.getExternalFilesDir(null), "Saves")

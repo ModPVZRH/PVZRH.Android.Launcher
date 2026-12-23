@@ -227,6 +227,26 @@ class ModpackRuntimeStoreTest {
         }
     }
 
+    @Test fun streamedCheckRejectsRenamedOrMissingEmptyFoldersAndSameCountSubstitutions() {
+        val root = temporary.newFolder()
+        val source = File(root, "source")
+        val live = File(root, "live")
+        write(source, "nested/first.DLL", "MZ")
+        File(source, "nested/empty").mkdirs()
+        val deployment = PluginDeployment(source, emptySet(), File(root, "missing-ui"))
+        deployment.install(live)
+        val recorded = deployment.fingerprint
+        assertTrue(deployment.matches(live, recorded))
+        val empty = File(live, "nested/empty")
+        assertTrue(empty.delete())
+        assertFalse(deployment.matches(live, recorded))
+        assertTrue(File(live, "nested/renamed").mkdir())
+        assertFalse(deployment.matches(live, recorded))
+        assertTrue(File(live, "nested/renamed").renameTo(empty))
+        assertTrue(File(live, "nested/first.DLL").renameTo(File(live, "nested/second.DLL")))
+        assertFalse(deployment.matches(live, recorded))
+    }
+
     @Test fun incompleteSessionSaveDoesNotSuppressRetryOrOverwriteReplacementOwner() {
         val root = temporary.newFolder()
         pack(root, "A")

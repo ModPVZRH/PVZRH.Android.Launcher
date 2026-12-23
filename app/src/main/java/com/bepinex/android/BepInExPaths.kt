@@ -60,6 +60,13 @@ object BepInExPaths {
     fun getPreviousJavaCrashFile(packageName: String): File =
         File(getBepInExDir(packageName), "java-crash-previous.txt")
 
+    internal fun diagnosticFiles(packageName: String): List<File> = listOf(
+        getCrashReportFile(packageName), getGameSessionFile(packageName),
+        getLogcatCaptureFile(packageName), getLogcatCaptureArchiveFile(packageName),
+        getPreviousLogcatCaptureFile(packageName), getJavaCrashFile(packageName),
+        getPreviousJavaCrashFile(packageName)
+    )
+
     fun getLogsDir(packageName: String): File =
         File(getBepInExDir(packageName), "logs")
 

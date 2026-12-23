@@ -727,6 +727,7 @@ private fun SavePathCard(packageName: String) {
 
 @Composable
 private fun ManualGuideCard(packageName: String, useSaf: Boolean, useShizuku: Boolean) {
+    val filesPath = SaveDataManager.getGameExternalFilesDir(packageName).absolutePath
     Card(
         Modifier.fillMaxWidth().glassSurface(RoundedCornerShape(16.dp)),
         colors = CardDefaults.cardColors(containerColor = glassContainerColor(MaterialTheme.colorScheme.surfaceVariant))
@@ -737,25 +738,26 @@ private fun ManualGuideCard(packageName: String, useSaf: Boolean, useShizuku: Bo
                     Text(stringResource(R.string.save_manual_shizuku_title), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(R.string.save_manual_shizuku_step1))
                     Text(stringResource(R.string.save_manual_shizuku_step2))
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    CommandText(stringResource(R.string.save_adb_backup_cmd, packageName))
-                    CommandText(stringResource(R.string.save_adb_restore_cmd, packageName))
                 }
                 useSaf -> {
                     Text(stringResource(R.string.save_manual_saf_title), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(R.string.save_manual_saf_step1))
                     Text(stringResource(R.string.save_manual_saf_step2))
                     Text(stringResource(R.string.save_manual_saf_step3))
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    CommandText(stringResource(R.string.save_adb_backup_cmd, packageName))
-                    CommandText(stringResource(R.string.save_adb_restore_cmd, packageName))
                 }
                 else -> {
                     Text(stringResource(R.string.save_manual_direct_title), style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.save_manual_direct_step1, packageName))
+                    Text(stringResource(R.string.save_manual_direct_step1, packageName)
+                        .replace("/sdcard/Android/data/$packageName/files", filesPath))
                     Text(stringResource(R.string.save_manual_direct_step2, packageName))
                     Text(stringResource(R.string.save_manual_direct_step3))
                 }
+            }
+            if (useShizuku || useSaf) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                // ADB runs as shell, whose /sdcard may belong to a different Android user.
+                CommandText("adb pull $filesPath/. ./PVZRH_Saves/")
+                CommandText("adb push ./PVZRH_Saves/. $filesPath/")
             }
         }
     }

@@ -196,4 +196,19 @@ class CrashDiagnosisTest {
         assertEquals("at game.Current.run(Current.java:5)", result.frame)
         assertEquals("", CrashDiagnosis.selectSessionLogcat(log, 0, "launcher:game", 0))
     }
+
+    @Test fun repeatedSourcesAndConcurrentReportersPreserveOnlyTheMatchingTombstone() {
+        val log = """
+            1700000002.001 123 123 E AndroidRuntime: crash
+            1700000002.002 789 789 F DEBUG: *** *** ***
+            1700000002.003 456 456 F DEBUG: *** *** ***
+            1700000002.004 789 789 F DEBUG: pid: 123, tid: 123 >>> launcher:game <<<
+            1700000002.005 456 456 F DEBUG: pid: 1234, tid: 1234 >>> launcher:game <<<
+            1700000002.006 456 456 F DEBUG: Abort message: wrong thread
+            1700000002.007 789 789 F DEBUG: Abort message: terminating
+            1700000002.008 999999999999999999 123 E Unity: invalid pid
+        """.trimIndent()
+        val selected = CrashDiagnosis.selectSessionLogcat("$log\n$log", 123, "launcher:game", 0)
+        assertEquals(listOf(0, 1, 3, 6).map(log.lines()::get), selected.lines())
+    }
 }

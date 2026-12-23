@@ -2,8 +2,8 @@ package com.bepinex.android.log
 
 import com.bepinex.android.BepInExPaths
 import com.bepinex.android.GameDiagnosticSession
+import com.bepinex.android.ProcessDiagnostics
 import java.io.File
-import java.io.FileOutputStream
 import java.util.Date
 import java.util.concurrent.atomic.AtomicReference
 
@@ -22,27 +22,39 @@ object GameLogcatCapture {
 
     fun start(packageName: String) {
         stop()
+        try {
+            prepareJavaCrashCapture(packageName)
+        } catch (error: Exception) {
+            captureFailed("javaCrash", error)
+        }
+        try {
+            startLogcat(packageName)
+        } catch (error: Exception) {
+            captureFailed("logcat", error)
+        }
+    }
+
+    private fun captureFailed(source: String, error: Exception) {
+        android.util.Log.w("GameLogcatCapture", "Could not capture $source", error)
+        GameDiagnosticSession.metric("$source.captureError", error.javaClass.simpleName)
+        GameDiagnosticSession.checkpoint()
+    }
+
+    private fun startLogcat(packageName: String) {
         val outFile = BepInExPaths.getLogcatCaptureFile(packageName)
         outFile.parentFile?.mkdirs()
         preservePreviousRun(outFile, BepInExPaths.getPreviousLogcatCaptureFile(packageName))
         BepInExPaths.getLogcatCaptureArchiveFile(packageName).delete()
-        prepareJavaCrashCapture(packageName)
         outFile.writeText("=== game logcat session ${Date()} pid=${android.os.Process.myPid()} ===\n")
 
         val thread = Thread({
             val proc = try {
-                Runtime.getRuntime().exec(
-                    arrayOf(
-                        "logcat",
-                        "-b", "main", "-b", "system", "-b", "crash",
-                        "-v", "epoch",
-                        "-T", "1",
-                        "--pid=${android.os.Process.myPid()}",
-                        "*:V"
-                    )
-                )
+                ProcessBuilder(
+                    "logcat", "-b", "main", "-b", "system", "-b", "crash",
+                    "-v", "epoch", "-T", "1", "--pid=${android.os.Process.myPid()}", "*:V"
+                ).redirectErrorStream(true).start()
             } catch (error: Exception) {
-                outFile.appendText("logcat start failed: ${error.stackTraceToString()}\n")
+                captureFailed("logcat", error)
                 return@Thread
             }
             processRef.set(proc)
@@ -55,10 +67,8 @@ object GameLogcatCapture {
                         GameDiagnosticSession.observeLog(line)
                     }
                 }
-                val errors = proc.errorStream.bufferedReader().use { it.readText() }
-                if (errors.isNotBlank()) outFile.appendText("\n[logcat stderr]\n$errors")
             } catch (error: Exception) {
-                try { outFile.appendText("\nlogcat capture failed: ${error.stackTraceToString()}\n") } catch (_: Exception) { }
+                captureFailed("logcat", error)
             } finally {
                 proc.destroy()
                 processRef.compareAndSet(proc, null)
@@ -96,8 +106,8 @@ object GameLogcatCapture {
     }
 
     private fun preservePreviousRun(current: File, previous: File) {
-        previous.delete()
         if (!current.isFile || current.length() == 0L) return
+        previous.delete()
         if (!current.renameTo(previous)) {
             current.copyTo(previous, overwrite = true)
             current.delete()
@@ -107,24 +117,6 @@ object GameLogcatCapture {
     private fun prepareJavaCrashCapture(packageName: String) {
         val crashFile = BepInExPaths.getJavaCrashFile(packageName)
         preservePreviousRun(crashFile, BepInExPaths.getPreviousJavaCrashFile(packageName))
-        val delegate = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            try {
-                crashFile.parentFile?.mkdirs()
-                FileOutputStream(crashFile, true).use { output ->
-                    output.write(buildString {
-                        appendLine("time=${Date()}")
-                        appendLine("process=${android.os.Process.myPid()}")
-                        appendLine("thread=${thread.name} (${thread.id})")
-                        appendLine()
-                        append(error.stackTraceToString())
-                        appendLine()
-                    }.toByteArray(Charsets.UTF_8))
-                    output.flush()
-                    try { output.fd.sync() } catch (_: Exception) { }
-                }
-            } catch (_: Throwable) { }
-            delegate?.uncaughtException(thread, error)
-        }
+        ProcessDiagnostics.installCrashHandler(crashFile)
     }
 }

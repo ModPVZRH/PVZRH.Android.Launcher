@@ -17,12 +17,7 @@ import java.util.concurrent.TimeUnit
  * Saves the previous process crash state on the next launcher start.
  */
 object DebugCrashCollector {
-    private val TARGET_PACKAGES = listOf(
-        "com.LanPiaoPiao.PlantsVsZombiesRH",
-        "com.LanPiaoPiao.PlantsVsZombiesRHMod"
-    )
     private const val MAX_FILE_BYTES = 32L * 1024L * 1024L
-    private const val MAX_LOG_FILES = 64
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var previousGameLogs: Job? = null
@@ -37,7 +32,7 @@ object DebugCrashCollector {
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
             val snapshot = File(debugRoot, stamp).apply { mkdirs() }
             // The logger rotates these files immediately after collect returns.
-            preserveLauncherLogs(app.getExternalFilesDir(null) ?: app.filesDir, snapshot)
+            preserveLauncherLogs(BepInExLog.logDirectory(app), snapshot)
             val gameLogs = scope.launch { runCatching { archiveGameLogs(snapshot) } }
             previousGameLogs = gameLogs
             collection = scope.launch {
@@ -67,31 +62,23 @@ object DebugCrashCollector {
     }
 
     private fun archiveGameLogs(snapshot: File) {
-        val names = setOf(
-            "main.log", "il2cpp.log", "LogOutput.log", "bepinexlogoutput.log",
-            "BepInExLogOutput.log", "output_log.txt", "player.log"
-        )
-        TARGET_PACKAGES.forEach { packageName ->
-            val gameRoot = BepInExPaths.getGameRootDir(packageName)
-            gameRoot.walkTopDown().maxDepth(8)
-                .filter { it.name in names && it.isFile && it.length() <= MAX_FILE_BYTES }
-                .take(MAX_LOG_FILES)
-                .forEach { source ->
-                    val relative = source.relativeTo(gameRoot).path.replace(File.separatorChar, '_')
-                    copyIfPresent(source, File(snapshot, "${packageName}_$relative"))
-                }
-
-            val sidecars = listOf(
-                BepInExPaths.getCrashReportFile(packageName),
-                BepInExPaths.getGameSessionFile(packageName),
-                BepInExPaths.getLogcatCaptureFile(packageName),
-                BepInExPaths.getLogcatCaptureArchiveFile(packageName),
-                BepInExPaths.getPreviousLogcatCaptureFile(packageName),
-                BepInExPaths.getJavaCrashFile(packageName),
-                BepInExPaths.getPreviousJavaCrashFile(packageName)
-            )
-            sidecars.forEach { source ->
+        for (packageName in GameDetector.SUPPORTED_PACKAGES) {
+            val root = BepInExPaths.getGameRootDir(packageName)
+            for (source in BepInExPaths.diagnosticFiles(packageName)) {
                 copyIfPresent(source, File(snapshot, "${packageName}_${source.name}"))
+            }
+            var remaining = 8L * DiagnosticLogs.MIB
+            val primary = BepInExPaths.getLogFile(packageName)
+            for (source in (listOf(primary) + DiagnosticLogs.scan(root)).distinct()) {
+                if (remaining <= 0) break
+                val relative = source.relativeTo(root).path.replace(File.separatorChar, '_')
+                runCatching {
+                    val tail = BoundedTextFile.read(source, minOf(remaining, 2L * DiagnosticLogs.MIB))
+                    if (tail.exists) {
+                        File(snapshot, "${packageName}_$relative").writeText(tail.text)
+                        remaining -= minOf(tail.fileLength, 2L * DiagnosticLogs.MIB)
+                    }
+                }
             }
         }
     }
@@ -106,16 +93,14 @@ object DebugCrashCollector {
         writeCommand(snapshot, "properties.txt", arrayOf("getprop"))
         val exitRecords = ProcessExitDiagnostics.read(context)
         ProcessExitDiagnostics.writeNativeTraces(snapshot, exitRecords)
-        writeText(
-            snapshot,
-            "application_exit_info.txt",
-            ProcessExitDiagnostics.format(exitRecords).ifBlank {
-                "No process exit information available (requires Android 11 or newer)."
-            }
-        )
+        File(snapshot, "application_exit_info.txt").bufferedWriter().use { writer ->
+            if (exitRecords.isEmpty()) writer.appendLine("No process exit information available.")
+            exitRecords.forEach { writer.appendLine(it.format()).appendLine("====================") }
+        }
 
         writeText(snapshot, "device.txt", buildString {
             appendLine("package=${context.packageName}")
+            ProcessDiagnostics.snapshot(context).forEach { key, value -> appendLine("$key=$value") }
             appendLine("sdk=${Build.VERSION.SDK_INT}")
             appendLine("model=${Build.MODEL}")
             appendLine("manufacturer=${Build.MANUFACTURER}")

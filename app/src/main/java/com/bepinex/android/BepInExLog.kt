@@ -25,6 +25,11 @@ object BepInExLog {
     private var diskStarted = false
     private val dateFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private var crashHandlerInstalled = false
+    @Volatile private var directory: File? = null
+
+    internal fun logDirectory(context: Context): File = directory
+        ?: runCatching { context.getExternalFilesDir(null)?.takeIf { it.isDirectory && it.canWrite() } }.getOrNull()
+        ?: context.filesDir
 
     data class LogEntry(
         val timestamp: String,
@@ -35,17 +40,26 @@ object BepInExLog {
     enum class Level { DEBUG, INFO, WARN, ERROR }
 
     fun init(context: Context) {
-        // Write log to external storage so we can adb pull it
+        val dir = logDirectory(context)
         synchronized(writeLock) {
             if (!diskStarted) {
-                val file = File(context.getExternalFilesDir(null), "bepinex_launcher.log")
+                directory = dir
+                val file = File(dir, "bepinex_launcher.log")
                 Thread({ writeLog(file) }, "launcher-log-writer").apply { isDaemon = true }.start()
                 diskStarted = true
             }
         }
-        installCrashHandler(context)
-        // Also capture native logcat for crash diagnosis
-        startLogcatCapture(context)
+        // Log rotation can fail independently of framework storage, e.g. during a user switch.
+        try {
+            installCrashHandler(dir)
+        } catch (error: Exception) {
+            android.util.Log.w("BepInEx", "Cannot prepare launcher crash log", error)
+        }
+        try {
+            startLogcatCapture(dir)
+        } catch (error: Exception) {
+            android.util.Log.w("BepInEx", "Cannot prepare launcher logcat", error)
+        }
     }
 
     // Logcat capture
@@ -54,10 +68,10 @@ object BepInExLog {
     private val logcatProcess = AtomicReference<Process?>(null)
 
     @Synchronized
-    private fun startLogcatCapture(context: Context) {
+    private fun startLogcatCapture(directory: File) {
         if (logcatThread?.isAlive == true) return
-        val logcatFile = File(context.getExternalFilesDir(null), "logcat.txt")
-        val archiveFile = File(context.getExternalFilesDir(null), "logcat.1.txt")
+        val logcatFile = File(directory, "logcat.txt")
+        val archiveFile = File(directory, "logcat.1.txt")
         logcatFile.writeText("=== launcher logcat session ${Date()} pid=${android.os.Process.myPid()} ===\n")
         archiveFile.delete()
         logcatThread = Thread({
@@ -85,36 +99,19 @@ object BepInExLog {
     }
 
     @Synchronized
-    private fun installCrashHandler(context: Context) {
+    private fun installCrashHandler(directory: File) {
         if (crashHandlerInstalled) return
-        crashHandlerInstalled = true
-        val directory = context.getExternalFilesDir(null) ?: context.filesDir
         val crashFile = File(directory, "launcher_java_crash.txt")
         val previousCrashFile = File(directory, "launcher_java_crash_previous.txt")
-        previousCrashFile.delete()
         if (crashFile.isFile && crashFile.length() > 0L) {
+            previousCrashFile.delete()
             if (!crashFile.renameTo(previousCrashFile)) {
                 crashFile.copyTo(previousCrashFile, overwrite = true)
                 crashFile.delete()
             }
         }
-        val delegate = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            try {
-                FileOutputStream(crashFile, true).use { output ->
-                    output.write(buildString {
-                        appendLine("time=${Date()}")
-                        appendLine("thread=${thread.name} (${thread.id})")
-                        appendLine()
-                        append(error.stackTraceToString())
-                        appendLine()
-                    }.toByteArray(Charsets.UTF_8))
-                    output.flush()
-                    try { output.fd.sync() } catch (_: Exception) { }
-                }
-            } catch (_: Throwable) { }
-            delegate?.uncaughtException(thread, error)
-        }
+        ProcessDiagnostics.installCrashHandler(crashFile)
+        crashHandlerInstalled = true
     }
 
     /** Set per-game log file path (for BepInEx LogOutput.log viewer) */

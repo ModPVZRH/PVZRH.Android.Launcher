@@ -19,6 +19,12 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.FileVisitResult
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -390,16 +396,21 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
 
     fun listMods(packageName: String, modpackName: String): List<File> {
         val pluginsDir = getModpackPluginsDir(packageName, modpackName)
-        return if (pluginsDir.isDirectory) {
-            pluginsDir.walkTopDown()
-                // Android paths are case-sensitive and File.extension preserves
-                // the original case. Treat .dll/.DLL/.Dll as the same mod type.
-                .filter { it.isFile && it.extension.equals("dll", ignoreCase = true) }
-                .take(MAX_PLUGIN_FILES)
-                .toList()
-        } else {
-            emptyList()
-        }
+        if (!pluginsDir.isDirectory) return emptyList()
+        // Avoid a File[] for every asset in a pack when only DLLs are needed.
+        val plugins = mutableListOf<File>()
+        Files.walkFileTree(pluginsDir.toPath(), object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (attrs.isRegularFile && file.fileName.toString().endsWith(".dll", ignoreCase = true)) {
+                    plugins.add(file.toFile())
+                }
+                return if (plugins.size >= MAX_PLUGIN_FILES) FileVisitResult.TERMINATE else FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, exc: IOException) = FileVisitResult.CONTINUE
+            override fun postVisitDirectory(dir: Path, exc: IOException?) = FileVisitResult.CONTINUE
+        })
+        return plugins
     }
 
     fun listModEntries(packageName: String, modpackName: String): List<ModpackMod> {

@@ -119,31 +119,27 @@ object CrashDiagnosis {
     /** Include debuggerd output only when its block identifies this exact process and PID. */
     fun selectSessionLogcat(text: String, pid: Int, processName: String, sinceMillis: Long): String {
         if (pid <= 0) return ""
-        val lines = text.lines().mapNotNull { raw ->
-            val match = epochLine.matchEntire(raw) ?: return@mapNotNull null
-            val timestamp = (match.groupValues[1].toDoubleOrNull()?.times(1000))?.toLong() ?: return@mapNotNull null
-            if (timestamp < sinceMillis) return@mapNotNull null
-            LogLine(raw, match.groupValues[2].toInt(), match.groupValues[3].trim(), match.groupValues[4])
-        }
-        val selected = BooleanArray(lines.size)
-        lines.forEachIndexed { index, line -> if (line.pid == pid) selected[index] = true }
-        lines.withIndex().filter { it.value.tag == "DEBUG" }.groupBy { it.value.pid }.values.forEach { reporter ->
-            var block = mutableListOf<IndexedValue<LogLine>>()
-            fun commit() {
-                if (block.any { Regex("\\bpid: $pid,").containsMatchIn(it.value.message) &&
-                        it.value.message.contains(">>> $processName <<<") }) {
-                    block.forEach { selected[it.index] = true }
-                }
-                block = mutableListOf()
+        // Preserve the original order of interleaved debuggerd blocks without retaining unrelated logs.
+        class Block(var matches: Boolean = false)
+        val reporters = mutableMapOf<Int, Block>()
+        val own = Block(true)
+        val target = Regex("\\bpid: $pid,")
+        val candidates = mutableListOf<Pair<String, Block>>()
+        for (raw in text.lineSequence()) {
+            val match = epochLine.matchEntire(raw) ?: continue
+            val timestamp = match.groupValues[1].toDoubleOrNull()?.times(1000)?.toLong() ?: continue
+            if (timestamp < sinceMillis) continue
+            val source = match.groupValues[2].toIntOrNull() ?: continue
+            if (source == pid) {
+                candidates.add(raw to own)
+            } else if (match.groupValues[3].trim() == "DEBUG") {
+                val message = match.groupValues[4]
+                if (message.startsWith("*** ***")) reporters.remove(source)
+                val block = reporters.getOrPut(source) { Block() }
+                if (message.contains(">>> $processName <<<") && target.containsMatchIn(message)) block.matches = true
+                candidates.add(raw to block)
             }
-            reporter.forEach { line ->
-                if (line.value.message.startsWith("*** ***")) commit()
-                block.add(line)
-            }
-            commit()
         }
-        return lines.indices.filter { selected[it] }.joinToString("\n") { lines[it].raw }
+        return candidates.asSequence().filter { it.second.matches }.map { it.first }.distinct().joinToString("\n")
     }
-
-    private data class LogLine(val raw: String, val pid: Int, val tag: String, val message: String)
 }

@@ -30,6 +30,10 @@ class StartupTiming {
     }
 public:
     explicit StartupTiming(const char *name) : stage(name), start(now()) {
+        // SIGABRT does not unwind C++ destructors. Persist the entry before calling the runtime.
+        char line[128];
+        snprintf(line, sizeof(line), "%s %lld 0 started", stage, start);
+        record_startup_timing(line);
         ATrace_beginSection(stage);
     }
     void finish(bool ok = true) {

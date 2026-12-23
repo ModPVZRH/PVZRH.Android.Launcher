@@ -156,8 +156,8 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
 
     private fun extras(source: File): Set<String> {
         if (!source.isDirectory) return emptySet()
-        return source.listFiles().orEmpty().filter { !protected(it.name) }
-            .flatMap { child -> child.walkTopDown().filter { it.isFile }.toList() }
+        return source.listFiles().orEmpty().asSequence().filter { !protected(it.name) }
+            .flatMap { child -> child.walkTopDown().filter { it.isFile } }
             .map { it.relativeTo(source).invariantSeparatorsPath }.toSet()
     }
 
@@ -181,7 +181,7 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
     }
 
     companion object {
-        private const val STATE_FILE = ".launcher-runtime.properties"
+        const val STATE_FILE = ".launcher-runtime.properties"
         private val locks = ConcurrentHashMap<String, ReentrantLock>()
     }
 }

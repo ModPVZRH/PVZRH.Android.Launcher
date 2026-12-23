@@ -46,6 +46,7 @@ object GameProcessLauncher {
                 val info = context.packageManager.getActivityInfo(
                     ComponentName(packageName, GameDetector.PVZ_LAUNCHER_ACTIVITY), 0)
                 check(info.enabled && info.applicationInfo.enabled) { "Game is disabled" }
+                check(GameStorage.awaitReady(packageName)) { context.getString(R.string.game_storage_unavailable) }
                 ModpackManager().validateTarget(packageName, modpackName, resolveDisabled = false)
                 DebugCrashCollector.awaitPreviousGameLogs()
                 val beforeStop = SystemClock.elapsedRealtimeNanos()

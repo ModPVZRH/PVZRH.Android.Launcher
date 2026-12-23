@@ -1,6 +1,5 @@
 package com.bepinex.android.log
 
-import android.app.Activity
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -31,9 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.bepinex.android.BoundedTextFile
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.bepinex.android.BepInExPaths
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -60,9 +57,7 @@ class LogOverlayActivity : ComponentActivity() {
             ?: finish().let { return }
         activePackageName = pkg
 
-        val logFile = File(
-            "/storage/emulated/0/PVZRH_Launcher/$pkg/BepInEx/LogOutput.log"
-        )
+        val logFile = BepInExPaths.getLogFile(pkg)
 
         setContent {
             LogOverlayContent(logFile = logFile, onClose = { finish() })
@@ -72,45 +67,10 @@ class LogOverlayActivity : ComponentActivity() {
 
 @Composable
 private fun LogOverlayContent(logFile: File, onClose: () -> Unit) {
-    val lines = remember { mutableStateListOf<String>() }
+    val lines by remember(logFile) { overlayLog(logFile, 300) }.collectAsState(initial = emptyList())
     var expanded by remember { mutableStateOf(false) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(800f) }
-    var lastSize by remember { mutableLongStateOf(0L) }
-
-    // Poll log file
-    LaunchedEffect(logFile) {
-        while (isActive) {
-            try {
-                if (logFile.isFile) {
-                    val length = logFile.length()
-                    if (length < lastSize) {
-                        lines.clear()
-                        lastSize = 0L
-                    }
-                    if (length > lastSize) {
-                        val start = if (length - lastSize > BoundedTextFile.LIMIT_BYTES) {
-                            lines.clear()
-                            length - BoundedTextFile.LIMIT_BYTES
-                        } else {
-                            lastSize
-                        }
-                        val text = withContext(Dispatchers.IO) {
-                            BoundedTextFile.decodeTail(
-                                BoundedTextFile.readRange(logFile, start, length),
-                                skipPartialLine = BoundedTextFile.startsMidLine(logFile, start)
-                            )
-                        }
-                        val newLines = text.lines().filter { it.isNotBlank() }
-                        lines.addAll(newLines)
-                        while (lines.size > 300) lines.removeFirstOrNull()
-                        lastSize = length
-                    }
-                }
-            } catch (_: Exception) { }
-            delay(500)
-        }
-    }
 
     Box(Modifier.fillMaxSize()) {
         // Expanded log panel (right side, landscape-ish)

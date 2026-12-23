@@ -7,6 +7,7 @@
 #include <vector>
 #include <cstring>
 #include <algorithm>
+#include <cerrno>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -50,7 +51,7 @@ static bool str_ends_with(const char *str, const char *suffix)
 static bool file_exists(const char *path)
 {
     struct stat st;
-    return stat(path, &st) == 0;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
 }
 
 static std::vector<std::string> scan_dlls(const std::string &dir)
@@ -88,6 +89,7 @@ bool dotnet_start_runtime()
     __android_log_write(ANDROID_LOG_INFO, "FusionB", "dotnet: resolving coreclr");
     void *coreclr = dlopen("libcoreclr.so", RTLD_NOLOAD);
     if (!coreclr) {
+        record_startup_timing("runtimeError coreclrNotLoaded");
         __android_log_write(ANDROID_LOG_ERROR, "FusionB", "dotnet: libcoreclr.so NOT loaded");
         return false;
     }
@@ -98,6 +100,7 @@ bool dotnet_start_runtime()
     __android_log_write(init_fn ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR, "FusionB", init_fn ? "coreclr_initialize found" : "coreclr_initialize MISSING");
     __android_log_write(delegate_fn ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR, "FusionB", delegate_fn ? "coreclr_create_delegate found" : "coreclr_create_delegate MISSING");
     if (!init_fn || !delegate_fn) {
+        record_startup_timing("runtimeError missingHostApi");
         return false;
     }
 
@@ -108,19 +111,17 @@ bool dotnet_start_runtime()
     LOGI("BepInEx core: %s", bepInExCore.c_str());
     LOGI("DotNet runtime: %s", dotnetRuntime.c_str());
 
-    if (!file_exists(bepInExCore.c_str())) {
-        LOGE("BepInEx core dir not found: %s", bepInExCore.c_str());
-        return false;
-    }
-
     /* Build TPA list */
     auto coreDlls = scan_dlls(bepInExCore);
     auto rtDlls = scan_dlls(dotnetRuntime);
 
     LOGI("Assemblies: %zu in core, %zu in dotnet", coreDlls.size(), rtDlls.size());
 
-    if (coreDlls.empty()) {
-        LOGE("No .dll files in %s", bepInExCore.c_str());
+    if (coreDlls.empty() || rtDlls.empty() ||
+        !file_exists((bepInExCore + "/BepInEx.Unity.IL2CPP.dll").c_str()) ||
+        !file_exists((dotnetRuntime + "/System.Private.CoreLib.dll").c_str())) {
+        record_startup_timing("runtimeError missingAssemblies");
+        LOGE("Managed runtime files missing before CoreCLR initialization");
         return false;
     }
 
@@ -183,12 +184,16 @@ bool dotnet_start_runtime()
     for (int attempt = 1; attempt <= 2; ++attempt) {
         host = nullptr;
         dom = 0;
+        record_startup_timing(attempt == 1 ? "coreclrAttempt 1" : "coreclrAttempt 2");
         rc = init_fn(runtimeconfig.c_str(), "BepInExHost",
                      NUM_KEYS, propertyKeys, propertyValues, &host, &dom);
 
         { char buf[64]; snprintf(buf, sizeof(buf), "coreclr_initialize attempt %d rc=%d", attempt, rc);
           __android_log_write(rc >= 0 ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR, "FusionB", buf); }
 
+        char result[64];
+        snprintf(result, sizeof(result), "coreclrResult %d", rc);
+        record_startup_timing(result);
         if (rc >= 0) break;
 
         if (attempt == 1) {
@@ -198,10 +203,11 @@ bool dotnet_start_runtime()
         }
     }
 
-    if (rc >= 0) {
+    if (rc >= 0 && host != nullptr) {
         LOGI("CoreCLR started (host=%p, domain=%u)", host, dom);
         __android_log_write(ANDROID_LOG_INFO, "FusionB", "CoreCLR started!");
     } else {
+        record_startup_timing(rc < 0 ? "runtimeError coreclrInit" : "runtimeError nullHost");
         LOGE("coreclr_initialize failed: 0x%x", rc);
         return false;
     }
@@ -210,20 +216,32 @@ bool dotnet_start_runtime()
     StartupTiming managed("managedEntry");
     /* Call BepInEx entry point — NextCoreEntrypoint.Start reads NEXT_* env vars. */
     void *bepInExEntry = nullptr;
+    StartupTiming bind("managedBind");
     int entryRc = delegate_fn(host, dom,
         "BepInEx.Unity.IL2CPP",
         "BepInEx.Unity.IL2CPP.NextCoreEntrypoint", "Start",
         &bepInExEntry);
+    char bindResult[64];
+    snprintf(bindResult, sizeof(bindResult), "managedBindResult %d", entryRc);
+    record_startup_timing(bindResult);
+    bind.finish(entryRc >= 0 && bepInExEntry != nullptr);
     if (entryRc < 0 || !bepInExEntry) {
+        record_startup_timing("runtimeError managedBind");
         LOGE("Cannot bind NextCoreEntrypoint.Start (rc=%d). Check the packaged framework and .NET runtime.", entryRc);
         return false;
     }
     LOGI("Calling NextCoreEntrypoint.Start (rc=%d)", entryRc);
     std::string bepinRoot = g_config.bepInExDir;
-    chdir(bepinRoot.c_str());
+    if (chdir(bepinRoot.c_str()) != 0) {
+        record_startup_timing("runtimeError workingDirectory");
+        LOGE("Cannot switch to BepInEx directory: %s", strerror(errno));
+        return false;
+    }
     mkdir((bepinRoot + "/logs").c_str(), 0755);
     typedef void (*entry_fn)();
+    StartupTiming invoke("managedInvoke");
     ((entry_fn)bepInExEntry)();
+    invoke.finish();
     managed.finish();
     LOGI("NextCoreEntrypoint.Start returned");
     return true;

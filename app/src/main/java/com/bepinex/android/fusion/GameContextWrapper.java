@@ -89,12 +89,7 @@ public class GameContextWrapper extends ContextWrapper {
 
     @Override
     public Display getDisplay() {
-        Display display = this.fusionContext.getDisplay();
-        if (display != null) return display;
-        android.hardware.display.DisplayManager manager =
-                (android.hardware.display.DisplayManager) this.fusionContext
-                        .getSystemService(Context.DISPLAY_SERVICE);
-        return manager != null ? manager.getDisplay(Display.DEFAULT_DISPLAY) : null;
+        return GameDisplay.resolve(fusionContext, appContext, null);
     }
 
     @Override

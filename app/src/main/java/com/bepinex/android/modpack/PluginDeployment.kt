@@ -3,6 +3,7 @@ package com.bepinex.android.modpack
 import com.bepinex.android.hex
 import com.bepinex.android.sha256
 import java.io.File
+import java.nio.file.Files
 import java.security.MessageDigest
 
 internal data class DeploymentStats(
@@ -40,22 +41,27 @@ internal class PluginDeployment(
 
     private fun visit(root: File, add: (String, File) -> Unit) {
         check(root.isDirectory) { "Invalid plugin directory: $root" }
-        root.walkTopDown().onFail { _, error -> throw error }.drop(1).forEach { file ->
-            check(!java.nio.file.Files.isSymbolicLink(file.toPath())) { "Unexpected plugin link: $file" }
-            add(file.relativeTo(root).invariantSeparatorsPath, file)
+        val base = root.toPath()
+        check(!Files.isSymbolicLink(base)) { "Unexpected plugin link: $root" }
+        Files.walk(base).use { paths ->
+            paths.skip(1).forEach { path ->
+                check(!Files.isSymbolicLink(path)) { "Unexpected plugin link: $path" }
+                add(base.relativize(path).toString().replace(File.separatorChar, '/'), path.toFile())
+            }
         }
     }
 
     // The manifest covers paths, kinds, lengths, file contents and disabled selection.
     // Recompute both sides even with identical size and mtime. External editors can preserve both.
-    private fun digest(files: Map<String, File>): String {
+    private fun digest(live: File? = null): String {
         val hash = MessageDigest.getInstance("SHA-256")
         fun field(value: String) {
             hash.update(value.toByteArray())
             hash.update(0)
         }
         disabled.sorted().forEach { field("disabled/$it") }
-        files.forEach { (path, file) ->
+        entries.forEach { (path, source) ->
+            val file = if (live == null) source else File(live, path)
             field(path)
             if (file.isDirectory) field("dir")
             else {
@@ -66,14 +72,19 @@ internal class PluginDeployment(
         return hash.digest().hex()
     }
 
-    val fingerprint by lazy { digest(entries) }
+    val fingerprint by lazy { digest() }
 
     fun matches(live: File, recorded: String?): Boolean {
         if (recorded == null || !live.isDirectory || recorded != fingerprint) return false
         return try {
-            val files = sortedMapOf<String, File>()
-            visit(live) { path, file -> files[path] = file }
-            files.keys == entries.keys && digest(files) == recorded
+            // Check membership while streaming. Reuse the sorted source keys for the live digest.
+            var count = 0
+            var samePaths = true
+            visit(live) { path, _ ->
+                if (path !in entries) samePaths = false
+                count++
+            }
+            samePaths && count == entries.size && digest(live) == recorded
         } catch (_: Exception) {
             false
         }
