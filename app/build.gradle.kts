@@ -26,13 +26,17 @@ val ciBuildNumber: Int = if (project.hasProperty("ciVersion")) {
     }
 }
 
-val pineVersion = "0.3.0"
+val pineRevision = "3f45292"
 val frameworkAssets = layout.buildDirectory.dir("generated/frameworkAssets")
-val runtimeAssets = listOf("BepInEx.Android.zip", "dotnet.zip", "PVZRH.LauncherUi.dll", "unstrip.lib.zip")
+val unityJni = layout.buildDirectory.dir("generated/unityJni")
+val runtimeAssets = listOf("BepInEx.Android.zip", "dotnet.zip", "PVZRH.LauncherUi.dll")
 val generateFrameworkManifest by tasks.registering {
     val assets = layout.projectDirectory.dir("src/main/assets")
+    val unityArchive = assets.file("unstrip.lib.zip")
     inputs.files(runtimeAssets.map { assets.file(it) })
+    inputs.file(unityArchive)
     outputs.dir(frameworkAssets)
+    outputs.dir(unityJni)
     doLast {
         fun digest(input: java.io.InputStream): String = input.use {
             val hash = MessageDigest.getInstance("SHA-256")
@@ -67,6 +71,22 @@ val generateFrameworkManifest by tasks.registering {
                 }
             }
         }
+        // Install the executable with the APK. Symbols are data and must never be loaded as JNI.
+        ZipFile(unityArchive.asFile).use { zip ->
+            val files = mapOf(
+                "libunity.so" to unityJni.get().file("arm64-v8a/libunity.so").asFile,
+                "libunity.sym.so" to frameworkAssets.get().file("libunity.sym.so").asFile
+            )
+            check(zip.entries().asSequence().filterNot { it.isDirectory }.map { it.name }.toList().sorted() ==
+                files.keys.sorted()) { "Unexpected unstrip.lib.zip contents" }
+            files.forEach { (name, dest) ->
+                dest.parentFile.mkdirs()
+                zip.getInputStream(zip.getEntry(name)).use { input ->
+                    dest.outputStream().use { input.copyTo(it) }
+                }
+                lines.add("$name\t${dest.length()}\t${digest(dest.inputStream())}\t-")
+            }
+        }
         val output = frameworkAssets.get().file("launcher-assets.tsv").asFile
         output.parentFile.mkdirs()
         output.writeText(lines.joinToString("\n", postfix = "\n"))
@@ -76,8 +96,8 @@ tasks.named("preBuild") { dependsOn(generateFrameworkManifest) }
 
 android {
     sourceSets.getByName("main").assets.srcDir(frameworkAssets)
-    // Exclude the known truncated legacy download, never use it as a fallback.
-    androidResources { ignoreAssetsPatterns.add("2022.3.62.zip") }
+    sourceSets.getByName("main").jniLibs.srcDir(unityJni)
+    androidResources { ignoreAssetsPatterns.addAll(listOf("2022.3.62.zip", "unstrip.lib.zip")) }
     namespace = "com.bepinex.android"
     compileSdk = 35
 
@@ -87,7 +107,7 @@ android {
         targetSdk = 35
         versionCode = ciBuildNumber
         versionName = "1.2.0-ci.$ciBuildNumber"
-        buildConfigField("String", "PINE_VERSION", "\"$pineVersion\"")
+        buildConfigField("String", "PINE_VERSION", "\"0.3.0+$pineRevision\"")
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -153,6 +173,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            keepDebugSymbols += "**/libunity.so"
         }
     }
 }
@@ -193,8 +214,8 @@ dependencies {
     // Kotlin Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Pine — ART Java hook framework (FusionCore approach)
-    implementation("top.canyie.pine:core:$pineVersion")
+    // Pine core with upstream ART fixes. See tools/build_pine.py for the pinned source and build.
+    implementation(files("libs/pine-core-$pineRevision.aar"))
 
     // Shizuku — privileged shell/root access for Android 15+ save management
     val shizukuVersion = "13.1.5"

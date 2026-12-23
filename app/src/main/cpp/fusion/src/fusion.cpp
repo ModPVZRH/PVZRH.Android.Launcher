@@ -69,7 +69,7 @@ static std::string read_file(const char *path)
     return result;
 }
 
-/* Simple config parser — key=value per line, returns true if appLibraryDir is set. */
+/* Simple config parser — key=value per line. */
 static bool parse_fusion_config(const char *text, FusionConfig *out)
 {
     if (!text || !out) return false;
@@ -100,11 +100,23 @@ static bool parse_fusion_config(const char *text, FusionConfig *out)
         else if (key == "unityDataDirectory") out->unityDataDir = value;
         else if (key == "gameStamp") out->gameStamp = value;
         else if (key == "unityVersion") out->unityVersion = value;
-        else if (key == "useOriginalLibUnity") out->useOriginalLibUnity = (value == "true");
+        else if (key == "unityMode") out->unityMode = value;
+        else if (key == "unityPath") out->unityPath = value;
+        else if (key == "unitySymbols") out->unitySymbols = value;
         else if (key == "disableTieredCompilation") out->disableTieredCompilation = (value == "true");
     }
 
-    return !out->appLibraryDir.empty();
+    if (out->appLibraryDir.empty() || out->gameLibraryDir.empty() || out->appDataDir.empty()) return false;
+    if (out->unityMode == "ORIGINAL") {
+        return out->unityPath == out->gameLibraryDir + "/libunity.so" && out->unitySymbols.empty();
+    }
+    const auto root = out->appDataDir + "/libunity/";
+    if (out->unityMode == "BUNDLED") {
+        return out->unityPath == out->appLibraryDir + "/libunity.so" &&
+               out->unitySymbols == root + "libunity.sym.so";
+    }
+    return out->unityMode == "ONLINE" && out->unityPath == root + "online/libunity.so" &&
+           out->unitySymbols == root + "online/libunity.sym.so";
 }
 
 // Staging
@@ -119,19 +131,13 @@ static bool stage_fusion_config(const FusionConfig &config)
     LOGI("  dotnetDir:    %s", config.dotnetDir.c_str());
     LOGI("  unityDataDir: %s", config.unityDataDir.c_str());
     LOGI("  unityVersion: %s", config.unityVersion.c_str());
-    LOGI("  useOrigUnity: %s", config.useOriginalLibUnity ? "true" : "false");
+    LOGI("  unityMode:    %s", config.unityMode.c_str());
     LOGI("  noTieredJit:  %s", config.disableTieredCompilation ? "true" : "false");
 
     /* Set library paths */
-    std::string unityPath;
+    const std::string& unityPath = config.unityPath;
     std::string il2cppPath;
     std::string gameIl2cppPath = config.gameLibraryDir + "/libil2cpp.so";
-
-    if (config.useOriginalLibUnity) {
-        unityPath = config.gameLibraryDir + "/libunity.so";
-    } else {
-        unityPath = config.appDataDir + "/libunity/unstripped/libunity.so";
-    }
 
     /* Patch libil2cpp.so with 1MB code cave — bypasses Android 14+ W^X restrictions. */
     std::string patchedIl2CppPath = config.appDataDir + "/libil2cpp.so";
@@ -161,12 +167,16 @@ static bool stage_fusion_config(const FusionConfig &config)
 
     /* FusionCore pattern: hook libunity BEFORE libmain loads it.
      * Must use RTLD_GLOBAL so libmain's internal_load gets the same handle. */
-    if (!config.useOriginalLibUnity) {
-        if (!try_hook_libunity(unityPath.c_str(), (config.gameLibraryDir + "/libunity.so").c_str())) {
-            LOGW("try_hook_libunity failed — continuing anyway");
+    if (config.unityMode != "ORIGINAL") {
+        StartupTiming hooks("unityHooks");
+        const bool ready = try_hook_libunity(unityPath.c_str(), config.unitySymbols.c_str(),
+                                            config.unityMode == "ONLINE");
+        hooks.finish(ready);
+        if (!ready) {
+            LOGE("Unity initialization failed for %s, refusing to load another engine in this process",
+                 config.unityMode.c_str());
+            return false;
         }
-    } else {
-        LOGI("Skipping libunity hook (useOriginalLibUnity=true)");
     }
 
     libmain_set_override_unity_path(unityPath.c_str());

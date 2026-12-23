@@ -18,7 +18,9 @@ struct FusionConfig {
     std::string unityDataDir;
     std::string unityVersion;
     std::string gameStamp;
-    bool useOriginalLibUnity = false;
+    std::string unityMode;
+    std::string unityPath;
+    std::string unitySymbols;
     bool disableTieredCompilation = false;
 };
 
@@ -74,8 +76,7 @@ int safehook_install(void *target, void *replacement, void **original);
 bool safehook_remove(void *target);
 
 /* libunity hooks (libunity.cpp) */
-bool try_hook_libunity(const char *libUnityPath, const char *fallbackLibUnityPath);
-bool libunity_initialize(const char *unityPath);
+bool try_hook_libunity(const char *libUnityPath, const char *symbolPath, bool online);
 
 /* Code cave injection (allocator.cpp) */
 void *allocate_setup_injected(const char *library, const char *output_path, size_t pool_size);

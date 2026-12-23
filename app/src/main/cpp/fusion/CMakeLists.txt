@@ -3,6 +3,12 @@ project(fusion)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
+# The launcher can check a candidate before committing its cache, without
+# loading libmain (which registers Unity JNI methods in the game's namespace).
+add_library(unityinfo SHARED src/utilities/unityinfo.cpp src/utilities/elf.cpp)
+target_include_directories(unityinfo PRIVATE include)
+target_link_options(unityinfo PRIVATE -static-libstdc++)
+
 # JNI headers are provided by the Android NDK sysroot — no find_package needed
 
 add_library(fusion SHARED

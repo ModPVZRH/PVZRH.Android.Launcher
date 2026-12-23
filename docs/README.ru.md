@@ -95,9 +95,9 @@ $apk = "E:\WindowsFile\BepInExt\PVZRH.Android.Launcher\app\build\outputs\apk\deb
    - **Игровые ресурсы** (Assets, Resources, Theme) → контекст пакета PVZRH
    - **Файлы/хранилище** (getFilesDir, SharedPreferences) → Application лаунчера
    - **Оконные сервисы** (getDisplay, getSystemService) → базовый Context оригинальной Activity
-6. Хук `ClassLoader.findLibrary()` перенаправляет загрузку нативных .so: игровые библиотеки из APK, Fusion из лаунчера, .NET/il2cpp/unity из каталога данных.
-7. Хук конструктора `UnityPlayer` устанавливает поле activity и показывает оверлей инъекции.
-8. Хук `UnityPlayer.kill()` блокирует первый вызов на 5 секунд для прохождения проверок целостности.
+6. `ClassLoader.findLibrary()` и Fusion используют один путь к Unity. Настройки релиза определяют выбор встроенной или проверенной загруженной библиотеки. При отключённой замене используется библиотека игры.
+7. Хуки Pine для `UnityPlayerActivity.onCreate` и конструктора `UnityPlayer` задают Activity и показывают экран загрузки.
+8. При вызове `onUnityPlayerQuitted()` лаунчер сохраняет настройки сборки и передаёт управление обработчику игры для штатного выхода из Unity.
 
 Все хуки устанавливаются из Kotlin/Java — нативный `libmain.so` бутстрап не требуется.
 

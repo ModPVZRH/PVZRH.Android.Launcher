@@ -10,7 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "app/src/main/assets"
 FRAMEWORK = "BepInEx.Android.zip"
-RUNTIME = (FRAMEWORK, "dotnet.zip", "PVZRH.LauncherUi.dll", "unstrip.lib.zip")
+RUNTIME = (FRAMEWORK, "dotnet.zip", "PVZRH.LauncherUi.dll")
 
 
 def require(ok, reason):
@@ -81,6 +81,14 @@ def verify(apk):
         require(len(archive.namelist()) == len(set(archive.namelist())), "Duplicate APK entries")
         require(archive.testzip() is None, "Invalid APK CRC")
         require("assets/2022.3.62.zip" not in archive.namelist(), "Truncated legacy Unity ZIP packaged")
+        require("assets/unstrip.lib.zip" not in archive.namelist(), "Duplicate Unity ZIP packaged")
+        require("assets/libunity.so" not in archive.namelist(), "Duplicate Unity executable packaged")
+        require("lib/arm64-v8a/libunity.sym.so" not in archive.namelist(), "Symbols packaged as JNI")
+        unity = members((ASSETS / "unstrip.lib.zip").read_bytes())
+        for name, folder in (("libunity.so", "lib/arm64-v8a/"), ("libunity.sym.so", "assets/")):
+            data = unity[name]
+            require(archive.read(folder + name) == data, f"APK does not match {name}")
+            expected[name, "-"] = (len(data), sha(data))
         for name in RUNTIME:
             source = (ASSETS / name).read_bytes()
             require(archive.read("assets/" + name) == source, f"APK does not match {name}")
@@ -96,12 +104,17 @@ def verify(apk):
             require((name, path) not in actual, f"Duplicate manifest key {path}")
             actual[name, path] = (int(size), digest)
         require(actual == expected, "Invalid framework manifest or ZIP member digest")
-        for name in ("main", "fusion", "coreclr", "dobby"):
+        for name in ("main", "fusion", "coreclr", "dobby", "unity", "unityinfo", "pine"):
             lib = archive.read(f"lib/arm64-v8a/lib{name}.so")
             require(lib[:5] == b"\x7fELF\x02" and lib[18:20] == b"\xb7\0", f"Invalid arm64 {name}")
             require(b"DobbyTestFailNearAllocation" not in lib, f"Testing Dobby detected in {name}")
             if name == "dobby":
                 require(b"DobbyHook\0" in lib, "Missing DobbyHook")
+            if name == "pine":
+                aars = list((ROOT / "app/libs").glob("pine-core-*.aar"))
+                require(len(aars) == 1, "Expected one pinned Pine core AAR")
+                with zipfile.ZipFile(aars[0]) as pine:
+                    require(lib == pine.read("jni/arm64-v8a/libpine.so"), "Unexpected Pine native library")
     print(f"Verified {len(expected)} asset digests and production ARM64 libraries in {apk}")
     print("APK SHA-256", sha(apk.read_bytes()))
 

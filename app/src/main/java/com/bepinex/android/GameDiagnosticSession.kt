@@ -21,7 +21,7 @@ object GameDiagnosticSession {
     private var launchStart = 0L
     private val forcedSyncs = AtomicLong()
     private var nativeObserver: FileObserver? = null
-    private val nativeStage = Regex("""(il2cpp|coreclr|managedEntry) (\d+) (\d+) (ok|failed)""")
+    private val nativeStage = Regex("""(il2cpp|unityHooks|coreclr|managedEntry) (\d+) (\d+) (ok|failed)""")
     private var firstPlugin: Long? = null
     private var interopStart: Long? = null
     @Volatile private var observing = true

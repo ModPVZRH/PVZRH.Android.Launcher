@@ -216,6 +216,14 @@ int main(int argc, char** argv) {
         auto path = get_function_rva_from_files(argv[1], argv[2], path_symbol);
         auto invoke = get_function_rva_from_files(argv[1], argv[2], invoke_symbol);
         assert(path && invoke && path != invoke);
+        assert(!get_unity_build(argv[1]).empty());
+        assert(get_unity_build(argv[2]).empty());
+        auto bundled = resolve_unity_symbols(argv[1], argv[2], false);
+        auto online = resolve_unity_symbols(argv[1], argv[2], true);
+        assert(!bundled.build_id.empty() && online.build_id == bundled.build_id);
+        assert(bundled.invoke == invoke && !bundled.path_check);
+        assert(online.invoke == invoke && online.path_check == path);
+        std::printf("Unity %s, build ID %s\n", get_unity_build(argv[1]).c_str(), online.build_id.c_str());
         std::printf("Bundled Unity: IsInForbiddenLocation=0x%zx, scripting_method_invoke=0x%zx\n",
                     path, invoke);
     }
