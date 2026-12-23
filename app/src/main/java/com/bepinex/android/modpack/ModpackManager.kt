@@ -895,9 +895,8 @@ class ModpackManager(private val gameRoot: (String) -> File = BepInExPaths::getG
         return if (sessionId != null) deploy() else RuntimeLease.acquire(gameRoot(packageName)).use { deploy() }
     }
 
-    internal fun persistRuntimeState(packageName: String, modpackName: String?, sessionId: String? = null) {
+    internal fun persistRuntimeState(packageName: String, modpackName: String?, sessionId: String? = null): Boolean =
         runtimeStore(packageName).locked { save(modpackName, sessionId) }
-    }
 
     private fun runtimeStore(packageName: String) =
         ModpackRuntimeStore(gameRoot(packageName))

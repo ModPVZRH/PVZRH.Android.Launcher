@@ -47,13 +47,27 @@ Shizuku 存档操作和手动备份指引里的 ADB 命令也使用当前用户�
 | `managedEntry.status`、`managedBind.status`、`managedBindResult`、`managedInvoke.status` | 分辨入口绑定、调用及返回 |
 | `interopCacheHit`、`interopStarted`、`interopFailed` | 核对日志中是否出现缓存命中、生成或失败信号 |
 | `chainloaderInitialized`、`pluginsToLoad`、`pluginLoadingStarted`、`chainloaderCompleted` | 依次核对初始化、待加载插件数量、加载首个插件和启动完成信号 |
+| `monomod.architectureProbe`、`dotnet.processArchitecture`、`dotnet.pointerBits` | 分别记录原始平台探测、托管进程架构和指针位数 |
+| `monomod.architecture`、`monomod.utilsVersion` | MonoMod 采用的架构以及实际加载的 Utils 程序集版本 |
+| `pluginsLoaded`、`pluginsFailed`、`pluginsSkipped` | 插件成功、抛出加载异常、被过滤或依赖不满足的数量。包含启动器内置 UI 插件 |
 
 部分系统会限制单个进程的日志量。出现 `LOGS OVER PROC QUOTA` 或当前游戏进程的
 `LOGLIMIT` 丢行提示时，会记录 `logcat.dropped=true`。
 收到启动完成信号、收集崩溃或导出时，如果缺少上述加载记录，启动器会检查当前部署的
-会话 ID 和日志时间，读取 `BepInEx/LogOutput.log` 开头最多 64 KiB，补充可核实的字段。
+会话 ID 和日志时间，读取当前部署的 `BepInEx/LogOutput.log` 开头 64 KiB。发现待加载
+插件数后可继续读到启动完成标记，最多 4 MiB。每行仅解析开头 4096 字节。
 成功补充后记录 `managedLogRecovered=true`。日志文件没有时间戳，只有实时收到完成信号时
 才记录 `chainloaderSignalOffsetNs`。确认具体插件可用还需检查插件自身的日志。
+
+Android 容器中，内核提供的架构可能为空，或与实际执行代码的进程不同。MonoMod
+在进程架构与指针位数相符时采用进程架构，否则保留原始探测。日志中的
+`Android ABI process=Arm64 monomod=Arm64 pointerBits=64 probe=Unknown` 表示原始探测
+没有识别出架构，本次已采用 64 位 ARM。重建方式见[托管框架补丁](../tools/managed-runtime/README.md)。
+
+BepInEx 在首次加载流程中直接输出 `Plugin results`。对于旧框架，启动器只在磁盘日志
+存在完整结束标记且尝试、失败、跳过数自洽时补计。不会累加 logcat、归档及暂存副本。
+主界面发起的游戏结束后，若该会话已完成加载且三项合计与待加载数相同，失败或跳过
+会触发独立提示，可直接导出日志。存在致命异常时优先显示闪退报告。
 
 单独一个 `started` 只能说明未记录到返回结果。只有 `Chainloader initialized` 时，
 请同时核对故障线程、原生栈及系统退出记录，不能据此认定 .NET 解压失败。
@@ -112,8 +126,8 @@ API 32 及以上的设备在安装期间会临时记录进程和时间。若上�
 退出记录为 `SIGNALED / 9`。只有会话 PID 与系统退出记录一致、且存在本次会话结束前
 5 秒内的 Unity 退出证据时，启动器才跳过仅由该信号触发的异常提示。
 
-启动器在 `onUnityPlayerQuitted()` 回调中等待整合包保存，记录 `exitSaveFinished`、`quitSaveMs`
-及 `unityExitAt` 后转发原回调。这里的 5 秒仅用于事后核对日志，启动器不会拦截退出。
+启动器在 `onUnityPlayerQuitted()` 回调中最多等待整合包保存 2500 毫秒，记录
+`quitSaveMs` 及 `unityExitAt` 后转发原回调。这里的 5 秒仅用于事后核对日志，启动器不会拦截退出。
 若标记缺失或时间不符，检查带时间戳和 PID 的 logcat，
 只接受旧版启动器允许退出的记录，或系统 `Process` 记录中明确来自
 `UnityPlayer.kill` 的同 PID 自退出调用栈。单独出现 `Sending signal`、`exit_self`、
@@ -121,6 +135,18 @@ Hook 安装日志、被拦截的退出调用或其他进程的日志都不足以
 
 即使检测到 Unity 退出，仍会报告 Java、托管或原生致命异常、其他终止信号、ANR 和低内存退出。
 正常退出不会覆盖或清除已有的 `crash-report.txt`。判断是否产生新报告时请核对会话和文件更新时间。
+
+## 退出后的整合包配置与日志
+
+`exitSaveFinished` 表示等待期内任务是否结束，`exitSaveSucceeded` 表示当时是否已确认
+保存成功。`exitSaveStatus` 可能为 `SAVED`、`STALE`（会话或整合包已切换）、`FAILED`、
+`TIMEOUT` 或 `INTERRUPTED`。首次回写在复制文件时同步计算摘要，提交成功后才更新保存记录。
+
+主界面监测到游戏进程结束后，启动器会重新检查文件锁和启动会话。占用期间每 200 毫秒重试，
+最多 15 次。拿到锁后，先处理上次未提交的目录事务，再从当前运行目录补写有变化的内容。
+可以在 `bepinex_launcher.log` 中查找同一会话的 `Post-exit save session=… saved=true`，
+核对整合包的 `config` 和 `logs/LogOutput.log`。补写成功后会保留原始超时记录。
+若启动器主进程也被系统回收，下次部署前仍会尝试保存。此流程只涉及整合包配置与日志。
 
 ## 系统退出记录
 
@@ -145,3 +171,7 @@ PLR110（Android 17，ARM64，4 KiB 内存页）用隔离测试包和原版游�
 缓存启动、使用游戏原库和框架文件损坏后的恢复。游戏进入主菜单，内置 Launcher UI 插件加载成功，
 菜单退出后保存的日志与运行日志一致。真机还验证了系统限流后的日志恢复。未覆盖所有厂商的分身系统、
 16 KiB 内存页设备和原始故障机。判断其他设备的 SIGABRT 仍需核对相应会话的原生故障栈。
+
+同一设备还验证了 Harmony 对测试插件自身方法的修改、插件失败与依赖跳过提示、退出保存
+超时后的补写。隔离构建将初始架构模拟为 `Unknown`，在 118 个合成测试插件中验证了
+日志限流后的计数恢复，以及暂存完成、提交前被终止的回写恢复。正式包不包含故障注入代码。

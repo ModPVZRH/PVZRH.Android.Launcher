@@ -2,7 +2,7 @@ package com.bepinex.android.modpack
 
 import com.bepinex.android.UnityLibraryConfig
 import com.bepinex.android.hex
-import com.bepinex.android.sha256
+import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.io.File
 import java.io.RandomAccessFile
@@ -48,12 +48,13 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
         config.disable()
     }
 
-    fun save(expectedOwner: String?, expectedSession: String? = null) {
+    /** Returns false when a delayed save no longer owns the live deployment. */
+    fun save(expectedOwner: String?, expectedSession: String? = null): Boolean {
         val state = if (marker.isFile) readProperties(marker) else null
-        if (expectedSession != null && state?.getProperty("session") != expectedSession) return
-        val actual = owner(expectedOwner)
-        if (actual != expectedOwner) return
-        if (!marker.isFile && !File(runtime, "config").isDirectory) return
+        if (expectedSession != null && state?.getProperty("session") != expectedSession) return false
+        val actual = if (state != null) state.getProperty("owner").orEmpty().ifEmpty { null } else expectedOwner
+        if (actual != expectedOwner) return false
+        if (state == null && !File(runtime, "config").isDirectory) return false
         state?.getProperty("unity.original")?.let {
             UnityLibraryConfig(File(runtime, "config/BepInEx.cfg")).restore(it)
             state.remove("unity.original")
@@ -61,31 +62,54 @@ internal class ModpackRuntimeStore(private val gameRoot: File) {
         }
         val destination = stateRoot(actual)
         DirectoryTransaction(destination).recover()
-        val signature = state?.getProperty("session")?.let { saveSignature() }
-        if (signature != null && signature == state.getProperty("savedContent") &&
-            File(destination, "config").isDirectory) return
+        val previous = state?.getProperty("savedContent")
+        if (previous != null && File(destination, "config").isDirectory && previous == saveSignature()) return true
+        var signature: String? = null
         DirectoryTransaction(destination).replace(setOf("config", "logs")) { staged ->
-            copy(File(runtime, "config"), File(staged, "config"))
             directory(File(staged, "config"))
-            copy(File(destination, "logs"), File(staged, "logs"))
-            copy(File(runtime, "logs"), File(staged, "logs"))
-            copy(File(runtime, "LogOutput.log"), File(staged, "logs/LogOutput.log"))
+            val archived = File(destination, "logs")
+            if (archived.isDirectory) {
+                val hasNewLog = File(runtime, "LogOutput.log").isFile
+                val history = checkNotNull(archived.listFiles()) { "Cannot read archived logs" }
+                history.filterNot { hasNewLog && it.name == "LogOutput.log" }
+                    .forEach { copy(it, File(staged, "logs/${it.name}")) }
+            }
+            signature = saveSignature(staged)
         }
-        if (signature != null) {
-            state.setProperty("savedContent", signature)
+        if (state?.getProperty("session") != null) {
+            state.setProperty("savedContent", checkNotNull(signature))
             writeProperties(marker, state)
         }
+        return true
     }
 
-    private fun saveSignature(): String {
+    // On the first exit save, hash exactly the bytes written to staging in a single pass.
+    private fun saveSignature(staged: File? = null): String {
         val hash = MessageDigest.getInstance("SHA-256")
+        val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
         for (name in listOf("config", "logs", "LogOutput.log")) {
             File(runtime, name).walkTopDown().onFail { _, error -> throw error }
-                .filter { it.isFile }.sortedBy { it.path }.forEach { file ->
-                    hash.update(file.relativeTo(runtime).invariantSeparatorsPath.toByteArray())
+                .sortedBy { it.path }.forEach { file ->
+                    val path = file.relativeTo(runtime).invariantSeparatorsPath
+                    val target = staged?.let { File(it, if (path == "LogOutput.log") "logs/$path" else path) }
+                    if (file.isDirectory) {
+                        if (target != null) directory(target)
+                        return@forEach
+                    }
+                    hash.update(path.toByteArray())
                     hash.update(0)
-                    hash.update(file.sha256(buffer).toByteArray())
+                    DigestInputStream(file.inputStream(), digest).use { input ->
+                        if (target != null) directory(target.parentFile!!)
+                        target?.outputStream().use { output ->
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output?.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                    hash.update(digest.digest().hex().toByteArray())
                 }
         }
         return hash.digest().hex()

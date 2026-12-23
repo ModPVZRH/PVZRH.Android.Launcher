@@ -21,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,11 +34,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.bepinex.android.fusion.Il2CppRedirect
+import com.bepinex.android.modpack.RuntimeCoordinator
 import com.bepinex.android.modpack.RuntimeLease
 import com.bepinex.android.settings.AppSettings
 import com.bepinex.android.ui.navigation.BepInExNavHost
 import com.bepinex.android.ui.onboarding.OnboardingHost
 import com.bepinex.android.ui.theme.BepInExTheme
+import com.bepinex.android.ui.theme.GlassAlertDialog
 import com.bepinex.android.ui.theme.LiquidGlassHost
 import com.bepinex.android.update.UpdateChecker
 import com.bepinex.android.update.AnnouncementDialog
@@ -48,6 +51,8 @@ import com.bepinex.android.update.CrashDialog
 import com.bepinex.android.update.openUpdateUrl
 import kotlinx.coroutines.*
 import java.io.File
+import java.util.Properties
+import java.util.UUID
 
 private fun isCompleteTranslationLocale(locale: Locale?): Boolean {
     val language = locale?.language?.lowercase(Locale.ROOT) ?: return false
@@ -108,6 +113,8 @@ class MainActivity : ComponentActivity() {
     private var exportJob: Job? = null
     private var gameProcessAlive by mutableStateOf(false)
     private var gameProcessStartedAtMillis = 0L
+    private var monitoredLaunch: MonitoredLaunch? = null
+    private var pluginIssues by mutableStateOf<PluginLoadResult?>(null)
     private var showCrashDialog by mutableStateOf(false)
     private var crashInfo by mutableStateOf<CrashInfo?>(null)
 
@@ -403,8 +410,9 @@ class MainActivity : ComponentActivity() {
             hasPaused = false
             // Persist runtime logs/config to active modpack when returning from game
             selectedGame?.let { game ->
-                com.bepinex.android.modpack.RuntimeCoordinator.saveAsync(this, game.packageName)
-                maybeReportGameCrash(game.packageName)
+                val launch = monitoredLaunch
+                if (launch == null) RuntimeCoordinator.saveAsync(this, game.packageName)
+                else maybeReportGameExit(launch)
             }
         }
         if (appListBecameGranted && !permissionChanged && !isScanning) {
@@ -513,6 +521,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun selectGame(game: GameDetector.DetectedGame) {
+        if (selectedGame?.packageName != game.packageName) pluginIssues = null
         selectedGame = game
         BepInExLog.i("Selected: ${game.label} (${game.packageName})")
         ensureFramework(game.packageName)
@@ -612,9 +621,12 @@ class MainActivity : ComponentActivity() {
             try {
                 crashMonitorJob?.cancel()
                 gameProcessAlive = false
+                monitoredLaunch = null
+                pluginIssues = null
                 gameProcessStartedAtMillis = System.currentTimeMillis()
-                if (GameProcessLauncher.launch(this@MainActivity, game.packageName, modpackName)) {
-                    startCrashMonitor(game.packageName)
+                val launch = MonitoredLaunch(game.packageName, UUID.randomUUID().toString())
+                if (GameProcessLauncher.launch(this@MainActivity, game.packageName, modpackName, sessionId = launch.id)) {
+                    startCrashMonitor(launch)
                 }
             } catch (e: Exception) {
                 BepInExLog.e("Launch failed", e)
@@ -624,48 +636,61 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startCrashMonitor(packageName: String) {
+    private data class MonitoredLaunch(val packageName: String, val id: String)
+
+    private fun startCrashMonitor(launch: MonitoredLaunch) {
         crashMonitorJob?.cancel()
+        monitoredLaunch = launch
         gameProcessAlive = true
         crashMonitorJob = scope.launch(Dispatchers.IO) {
             var sawGameProcess = false
             while (isActive && gameProcessAlive) {
                 val running = isLauncherGameProcessRunning()
                 if (running) sawGameProcess = true
-                val sessionStarted = GameDiagnosticSession.read(packageName).getProperty("startedAt")?.toLongOrNull() ?: 0L
-                if (!running && (sawGameProcess || sessionStarted >= gameProcessStartedAtMillis ||
+                if (!running && (sawGameProcess || GameDiagnosticSession.read(launch.packageName)["sessionId"] == launch.id ||
                         System.currentTimeMillis() - gameProcessStartedAtMillis > 10_000L)) {
-                    reportGameCrash(packageName)
-                    break
+                    reportGameExit(launch)
                 }
                 delay(500L)
             }
         }
     }
 
-    private fun maybeReportGameCrash(packageName: String) {
+    private fun maybeReportGameExit(launch: MonitoredLaunch) {
         if (!gameProcessAlive) return
         if (isLauncherGameProcessRunning()) return
         scope.launch(Dispatchers.IO) {
-            reportGameCrash(packageName)
+            reportGameExit(launch)
         }
     }
 
-    private suspend fun reportGameCrash(packageName: String) {
+    private suspend fun reportGameExit(launch: MonitoredLaunch) {
+        val packageName = launch.packageName
         val reportedStart = gameProcessStartedAtMillis
+        // Android can briefly hide the process while switching activities.
+        delay(1000L)
+        if (isLauncherGameProcessRunning()) return
         val shouldReport = withContext(Dispatchers.Main) {
-            if (GameProcessLauncher.isRestarting || !gameProcessAlive) false
-            else { gameProcessAlive = false; true }
+            if (GameProcessLauncher.isRestarting || !gameProcessAlive || monitoredLaunch != launch) false
+            else {
+                gameProcessAlive = false
+                RuntimeCoordinator.saveAsync(this@MainActivity, packageName, launch.id)
+                true
+            }
         }
         if (!shouldReport) return
-        // The monitor may be the caller; cancelling it here would cancel collection too.
-        delay(1000L)
-        if (gameProcessStartedAtMillis != reportedStart || isLauncherGameProcessRunning()) return
-        val info = captureCrashInfo(packageName) ?: return
+        val session = GameDiagnosticSession.read(packageName, filesDir)
+        val info = captureCrashInfo(packageName, reportedStart, recordedSession = session)
         withContext(Dispatchers.Main) {
-            if (gameProcessStartedAtMillis != reportedStart || GameProcessLauncher.isRestarting) return@withContext
-            crashInfo = info
-            showCrashDialog = true
+            if (monitoredLaunch != launch) return@withContext
+            monitoredLaunch = null
+            if (GameProcessLauncher.isRestarting || selectedGame?.packageName != packageName) return@withContext
+            if (info != null) {
+                crashInfo = info
+                showCrashDialog = true
+            } else if (session["sessionId"] == launch.id && session["game"] == packageName) {
+                pluginIssues = PluginLoadResult.read(session)?.takeIf { it.hasIssues }
+            }
         }
     }
 
@@ -702,10 +727,10 @@ class MainActivity : ComponentActivity() {
         packageName: String,
         minimumStartedAt: Long = gameProcessStartedAtMillis,
         records: List<ProcessExitDiagnostics.ExitRecord>? = null,
-        systemLog: String? = null
+        systemLog: String? = null,
+        recordedSession: Properties = GameDiagnosticSession.read(packageName, filesDir)
     ): CrashInfo? {
         return try {
-            val recordedSession = GameDiagnosticSession.read(packageName, filesDir)
             val session = if ((recordedSession.getProperty("startedAt")?.toLongOrNull() ?: 0L) >= minimumStartedAt)
                 recordedSession else java.util.Properties()
             val started = session.getProperty("startedAt")?.toLongOrNull() ?: minimumStartedAt
@@ -1070,6 +1095,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                if (!showCrashDialog) pluginIssues?.let { result ->
+                    GlassAlertDialog(
+                        onDismissRequest = { pluginIssues = null },
+                        title = { Text(getString(R.string.plugin_load_issues)) },
+                        text = { Text(getString(R.string.plugin_load_summary, result.loaded, result.failed, result.skipped)) },
+                        confirmButton = {
+                            TextButton(onClick = { pluginIssues = null; onExportLogs() }) {
+                                Text(getString(R.string.crash_export_logs))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { pluginIssues = null }) { Text(getString(R.string.close)) }
+                        }
+                    )
+                }
                 if (showIncompleteTranslation && !showOnboarding) {
                     IncompleteTranslationDialog(
                         onDismiss = {

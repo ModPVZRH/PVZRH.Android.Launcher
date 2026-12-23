@@ -270,4 +270,32 @@ class ModpackRuntimeStoreTest {
             assertEquals("second log", File(root, "modpacks/A/logs/LogOutput.log").readText())
         }
     }
+
+    @Test fun recoveryReplacesOnlyLiveLogsAndChecksOwnerAndSession() {
+        val root = temporary.newFolder()
+        pack(root, "A")
+        val ui = write(root, "launcher/ui.dll")
+        val archived = File(root, "modpacks/A")
+        ModpackRuntimeStore(root).locked {
+            apply("A", null, emptySet(), ui, "s1")
+            write(archived, "logs/older/history.log", "keep")
+            write(archived, "logs/LogOutput.log", "old")
+            write(archived, ".launcher-transaction/staged/logs/LogOutput.log", "partial")
+            write(root, "BepInEx/logs/latest/sub.log", "nested")
+            write(root, "BepInEx/LogOutput.log", "new")
+            write(root, "BepInEx/config/options/user.cfg", "user")
+            assertFalse(save("A", "s0"))
+            assertFalse(save("B", "s1"))
+            assertEquals("old", File(archived, "logs/LogOutput.log").readText())
+            assertTrue(save("A", "s1"))
+            assertFalse(File(archived, ".launcher-transaction").exists())
+            assertEquals("keep", File(archived, "logs/older/history.log").readText())
+            assertEquals("nested", File(archived, "logs/latest/sub.log").readText())
+            assertEquals("new", File(archived, "logs/LogOutput.log").readText())
+            assertEquals("user", File(archived, "config/options/user.cfg").readText())
+            write(archived, "config/options/user.cfg", "external")
+            assertTrue(save("A", "s1"))
+            assertEquals("external", File(archived, "config/options/user.cfg").readText())
+        }
+    }
 }

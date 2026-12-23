@@ -177,7 +177,12 @@ object GameDiagnosticSession {
             }
             "BepInEx]" in line -> {
                 val start = line.indexOf('[').takeIf { it >= 0 } ?: return
-                val (key, value) = ManagedStartupLog.event(line.substring(start)) ?: return
+                val entry = line.substring(start)
+                if (ManagedStartupLog.recordDetails(entry, session ?: return)) {
+                    checkpoint()
+                    return
+                }
+                val (key, value) = ManagedStartupLog.event(entry) ?: return
                 if (session?.getProperty(key) == value) return
                 metric(key, value)
                 when (key) {

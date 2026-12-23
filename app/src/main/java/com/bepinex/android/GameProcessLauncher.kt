@@ -32,13 +32,13 @@ object GameProcessLauncher {
         activity: Activity,
         packageName: String,
         modpackName: String?,
-        shortcut: Boolean = false
+        shortcut: Boolean = false,
+        sessionId: String = UUID.randomUUID().toString()
     ): Boolean = withContext(Dispatchers.Main.immediate) {
         // MainActivity and shortcut launches share this gate in the launcher process.
         if (!launching.compareAndSet(false, true)) return@withContext false
         try {
             val start = SystemClock.elapsedRealtimeNanos()
-            val session = UUID.randomUUID().toString()
             val stopNanos = withContext(Dispatchers.IO) {
                 val context = activity.applicationContext
                 require(packageName in GameDetector.SUPPORTED_PACKAGES) { "Unsupported game" }
@@ -57,7 +57,7 @@ object GameProcessLauncher {
             activity.startActivity(Intent(activity, BootstrapActivity::class.java).apply {
                 // Discard Android's saved activities for the previous native runtime.
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                putExtra("launch.id", session)
+                putExtra("launch.id", sessionId)
                 putExtra("launch.source", if (shortcut) "shortcut" else "main")
                 putExtra("launch.start", start)
                 putExtra("launch.stop", stopNanos)

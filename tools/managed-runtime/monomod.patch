@@ -1,0 +1,47 @@
+diff --git a/src/MonoMod.Utils/PlatformDetection.cs b/src/MonoMod.Utils/PlatformDetection.cs
+--- a/src/MonoMod.Utils/PlatformDetection.cs
++++ b/src/MonoMod.Utils/PlatformDetection.cs
+@@ -140,11 +140,20 @@
+                 // Welp.
+
+             }
+-            else if (os == OSKind.Linux &&
++            else if ((os == OSKind.Linux || os == OSKind.Posix) &&
+                 Directory.Exists("/data") && File.Exists("/system/build.prop")
+             )
+             {
+                 os = OSKind.Android;
++#if NET5_0_OR_GREATER
++                // Container kernels can expose the host ABI or no AT_PLATFORM at all.
++                // Detours and calling conventions must match the executing process.
++                var process = RuntimeInformation.ProcessArchitecture;
++                var resolved = ResolveAndroidArchitecture(arch, process, IntPtr.Size);
++                AppContext.SetData("MonoMod.Android.ArchitectureProbe", arch.ToString());
++                MMDbgLog.Info($"Android architecture probe={arch} process={process} resolved={resolved}");
++                arch = resolved;
++#endif
+             }
+             else if (os == OSKind.Posix &&
+                 Directory.Exists("/Applications") && Directory.Exists("/System") &&
+@@ -168,6 +177,21 @@
+
+         #region OS-specific arch detection
+
++
++#if NET5_0_OR_GREATER
++        internal static ArchitectureKind ResolveAndroidArchitecture(ArchitectureKind detected,
++            System.Runtime.InteropServices.Architecture process, int pointerSize)
++        {
++            return (process, pointerSize) switch
++            {
++                (System.Runtime.InteropServices.Architecture.Arm64, 8) => ArchitectureKind.Arm64,
++                (System.Runtime.InteropServices.Architecture.X64, 8) => ArchitectureKind.x86_64,
++                (System.Runtime.InteropServices.Architecture.Arm, 4) => ArchitectureKind.Arm,
++                (System.Runtime.InteropServices.Architecture.X86, 4) => ArchitectureKind.x86,
++                _ => detected,
++            };
++        }
++#endif
+
+         private static unsafe int PosixUname(OSKind os, byte* buf)
+         {

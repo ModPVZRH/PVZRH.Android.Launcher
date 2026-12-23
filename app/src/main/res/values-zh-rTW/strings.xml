@@ -500,12 +500,14 @@
     <string name="crash_signal">Signal: %1$s</string>
     <string name="crash_bepinex">BepInEx error</string>
     <string name="crash_hint">Please send the exported log to the developer for investigation.</string>
-    <string name="crash_export_logs">Export Logs</string>
+    <string name="plugin_load_issues">部分外掛未能載入</string>
+    <string name="plugin_load_summary">已載入 %1$d 個，失敗 %2$d 個，略過 %3$d 個。\n\n部分模組可能未生效。匯出日誌可查看受影響的外掛與具體原因。</string>
+    <string name="crash_export_logs">匯出日誌</string>
     <string name="crash_copy">Copy</string>
     <!-- Generic -->
     <string name="ok">OK</string>
     <string name="back">Back</string>
-    <string name="close">Close</string>
+    <string name="close">關閉</string>
     <string name="loading">Loading…</string>
     <string name="error">Error</string>
     <string name="done">Done</string>

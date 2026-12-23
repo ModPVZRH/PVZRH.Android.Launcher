@@ -505,6 +505,8 @@
     <string name="crash_signal">信号: %1$s</string>
     <string name="crash_bepinex">BepInEx 报错</string>
     <string name="crash_hint">建议将导出的日志发送给开发者以便排查问题。</string>
+    <string name="plugin_load_issues">部分插件未能加载</string>
+    <string name="plugin_load_summary">已加载 %1$d 个，失败 %2$d 个，跳过 %3$d 个。\n\n部分模组可能未生效。导出日志可查看受影响的插件和具体原因。</string>
     <string name="crash_export_logs">导出日志</string>
     <string name="crash_copy">Copy</string>
     <!-- Generic -->

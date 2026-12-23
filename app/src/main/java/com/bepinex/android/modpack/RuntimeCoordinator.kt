@@ -16,8 +16,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 enum class RuntimePhase { Loading, Ready, Switching, Saving, Failed }
 
@@ -101,55 +99,44 @@ object RuntimeCoordinator {
 
     /** Share one task between Activity teardown and Unity's explicit process exit. */
     internal fun exitSaver(packageName: String, owner: String?, sessionId: String): (Boolean) -> Unit {
-        val save = lazy {
-            val done = CountDownLatch(1)
+        val save = ExitSave(schedule = { run ->
             scope.launch(Dispatchers.IO) {
-                try {
-                    manager.persistRuntimeState(packageName, owner, sessionId)
-                } catch (error: Exception) {
+                try { run() } catch (error: Exception) {
                     BepInExLog.e("Exit save failed", error)
-                } finally {
-                    done.countDown()
                 }
             }
-            done
-        }
+        }) { manager.persistRuntimeState(packageName, owner, sessionId) }
         return { terminating ->
-            val done = save.value
             if (terminating) {
-                // Never block Unity indefinitely. A killed write is recovered by the next locked save.
-                val finished = try {
-                    done.await(1200, TimeUnit.MILLISECONDS)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    false
-                }
-                GameDiagnosticSession.metric("exitSaveFinished", finished)
-            }
+                val result = save.await()
+                GameDiagnosticSession.metric("exitSaveFinished", result.finished)
+                GameDiagnosticSession.metric("exitSaveStatus", result.name)
+                GameDiagnosticSession.metric("exitSaveSucceeded", result == ExitSave.Result.SAVED)
+            } else save.start()
         }
     }
 
-    fun saveAsync(context: Context, packageName: String) {
+    fun saveAsync(context: Context, packageName: String, expectedSession: String? = null) {
         val app = context.applicationContext
-        scope.launch {
-            operations.withLock {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    val state = mutableState(packageName)
-                    try {
-                        state.value = state.value.copy(phase = RuntimePhase.Saving)
-                        // A resume can happen while the game is merely backgrounded.
-                        val root = BepInExPaths.getGameRootDir(packageName)
-                        val idle = try { RuntimeLease.acquire(root) } catch (_: IllegalStateException) { null }
-                        idle?.use {
-                            val owner = manager.activeRuntimeModpack(packageName, AppSettings.getActiveModpack(app, packageName))
-                            manager.persistRuntimeState(packageName, owner)
-                        }
-                        publishOwner(app, packageName)
-                    } catch (error: Exception) {
-                        BepInExLog.e("Runtime save failed", error)
-                        state.value = state.value.copy(phase = RuntimePhase.Failed, error = error.message)
+        scope.launch(Dispatchers.IO) {
+            val state = mutableState(packageName)
+            try {
+                val root = BepInExPaths.getGameRootDir(packageName)
+                val idle = RuntimeLease.whenIdle(root, operations, retries = if (expectedSession == null) 0 else 15) {
+                    state.value = state.value.copy(phase = RuntimePhase.Saving)
+                    val owner = manager.activeRuntimeModpack(packageName, AppSettings.getActiveModpack(app, packageName))
+                    val saved = manager.persistRuntimeState(packageName, owner, expectedSession)
+                    if (expectedSession != null) {
+                        BepInExLog.i("Post-exit save session=$expectedSession saved=$saved")
                     }
+                    publishOwner(app, packageName)
                 }
+                if (!idle && expectedSession != null) {
+                    BepInExLog.w("Post-exit save deferred, game still owns runtime session=$expectedSession")
+                }
+            } catch (error: Exception) {
+                BepInExLog.e("Runtime save failed", error)
+                state.value = state.value.copy(phase = RuntimePhase.Failed, error = error.message)
             }
         }
     }

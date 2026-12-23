@@ -139,7 +139,7 @@ adb shell cat /sdcard/PVZRH_Launcher/com.LanPiaoPiao.PlantsVsZombiesRH/BepInEx/l
 | `runtimeSaveNs`、`pluginVerificationNs` | 部署内部的保存和校验耗时，已包含在部署时间中 |
 | `il2cpp.cache`、原生阶段的 `.status` | 原生阶段直接写入私有文件，由 FileObserver 读回，降低 logcat 丢行影响 |
 | `interopEstimateNs`、`pluginLoadEstimateNs`、`chainloaderSignalOffsetNs` | 根据托管日志到达时间估算，缺失或 `unknown` 表示没有完整信号 |
-| `logcatSyncs`、`exitSaveFinished` | 检查点前同步落盘请求数和退出等待期间任务是否结束。确认保存成功还需核对归档内容和错误日志 |
+| `logcatSyncs`、`exitSaveFinished`、`exitSaveStatus` | 检查点前同步落盘请求数、退出等待期间任务是否结束及回写结果。超时后查看[主进程补写记录](crash-diagnostics.md#退出后的整合包配置与日志) |
 
 ## 构建和复核
 

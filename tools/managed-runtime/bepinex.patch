@@ -1,0 +1,68 @@
+diff --git a/BepInEx.Core/Bootstrap/BaseChainloader.cs b/BepInEx.Core/Bootstrap/BaseChainloader.cs
+--- a/BepInEx.Core/Bootstrap/BaseChainloader.cs
++++ b/BepInEx.Core/Bootstrap/BaseChainloader.cs
+@@ -319,7 +319,7 @@
+         {
+             var plugins = DiscoverPlugins();
+             Logger.Log(LogLevel.Info, $"{plugins.Count} plugin{(plugins.Count == 1 ? "" : "s")} to load");
+-            LoadPlugins(plugins);
++            LoadPlugins(plugins, reportStartup: true);
+
+             try
+             {
+@@ -344,8 +344,11 @@
+         Logger.Log(LogLevel.Message, "Chainloader startup complete");
+     }
+
+-    private IList<PluginInfo> LoadPlugins(IList<PluginInfo> plugins)
+-    {
++    private IList<PluginInfo> LoadPlugins(IList<PluginInfo> plugins, bool reportStartup = false)
++    {
++        var total = plugins.Count;
++        var loaded = 0;
++        var failed = 0;
+         var sortedPlugins = ModifyLoadOrder(plugins);
+
+         var invalidPlugins = new HashSet<string>();
+@@ -445,9 +448,11 @@
+                 loadedPlugins.Add(plugin);
+
+                 PluginLoaded?.Invoke(plugin);
++                loaded++;
+             }
+             catch (Exception ex)
+             {
++                failed++;
+                 invalidPlugins.Add(plugin.Metadata.GUID);
+                 Plugins.Remove(plugin.Metadata.GUID);
+
+@@ -455,6 +460,11 @@
+                            $"Error loading [{plugin}]: {(ex is ReflectionTypeLoadException re ? TypeLoader.TypeLoadExceptionToString(re) : ex.ToString())}");
+             }
+         }
++
++        // Count each discovered plugin once, including filters and dependency skips.
++        if (reportStartup)
++            Logger.Log(LogLevel.Message,
++                       $"Plugin results total={total} loaded={loaded} failed={failed} skipped={total - loaded - failed}");
+
+         return loadedPlugins;
+     }
+diff --git a/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs b/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs
+--- a/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs
++++ b/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs
+@@ -60,6 +60,14 @@
+     {
+         base.Initialize(gameExePath);
+         Instance = this;
++
++        // The disk listener is active here even if Android rate-limits logcat.
++        if (PlatformDetection.OS == OSKind.Android)
++        {
++            var probe = AppContext.GetData("MonoMod.Android.ArchitectureProbe") ?? "unavailable";
++            Logger.Log(LogLevel.Message,
++                       $"Android ABI process={RuntimeInformation.ProcessArchitecture} monomod={PlatformDetection.Architecture} pointerBits={IntPtr.Size * 8} probe={probe} utilsVersion={typeof(PlatformDetection).Assembly.GetName().Version}");
++        }
+
+         string gameLibraryName;
+         if (PlatformDetection.OS is OSKind.Windows or OSKind.OSX)
