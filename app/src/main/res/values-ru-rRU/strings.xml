@@ -21,6 +21,7 @@
     <string name="framework_setting_up">Настройка…</string>
     <string name="framework_setup_failed">Установка не удалась</string>
     <string name="framework_setup_failed_permission">Для извлечения BepInEx необходим доступ к файлам</string>
+    <string name="game_storage_unavailable">Cannot write to game storage for the current user. Unlock this user, check free space and try again.</string>
     <string name="framework_retry">Повторить установку</string>
     <string name="extracting">Извлечение BepInEx…</string>
     <string name="mod_count">%d Мод(ы)</string>
