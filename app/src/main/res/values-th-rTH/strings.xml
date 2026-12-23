@@ -22,6 +22,7 @@
     <string name="framework_setting_up">กำลังเตรียมระบบ…</string>
     <string name="framework_setup_failed">การเตรียมระบบล้มเหลว</string>
     <string name="framework_setup_failed_permission">ต้องอนุญาตให้เข้าถึงไฟล์ทั้งหมดเพื่อแตกไฟล์ BepInEx</string>
+    <string name="game_storage_unavailable">Cannot write to game storage for the current user. Unlock this user, check free space and try again.</string>
     <string name="framework_retry"></string>
     <string name="extracting"></string>
     <string name="mod_count">%d mod(s)</string>
