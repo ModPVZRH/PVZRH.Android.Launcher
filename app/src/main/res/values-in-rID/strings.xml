@@ -21,6 +21,7 @@
     <string name="framework_setting_up">Sedang menyiapkan…</string>
     <string name="framework_setup_failed">Setup gagal</string>
     <string name="framework_setup_failed_permission">Semua akses file diperlukan untuk mengekstrak BepInEx</string>
+    <string name="game_storage_unavailable">Cannot write to game storage for the current user. Unlock this user, check free space and try again.</string>
     <string name="framework_retry">Coba lagi setup</string>
     <string name="extracting">Mengekstrak BepInEx…</string>
     <string name="mod_count">%d mod</string>
