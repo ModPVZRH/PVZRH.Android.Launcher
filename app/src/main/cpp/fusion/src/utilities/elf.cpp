@@ -89,7 +89,7 @@ public:
         return false;
     }
 
-    std::vector<uint8_t> build_id() const {
+    std::vector<uint8_t> build_id(std::string* unity = nullptr) const {
         std::vector<uint8_t> result;
         // PT_NOTE works even without section headers. Debug-only companions
         // can preserve notes in sections while removing executable data.
@@ -97,12 +97,12 @@ public:
             Segment segment{};
             if (!read(header_.e_phoff + i * sizeof(Segment), segment)) return {};
             if (segment.p_type == PT_NOTE &&
-                !read_notes(segment.p_offset, segment.p_filesz, result)) return {};
+                !read_notes(segment.p_offset, segment.p_filesz, result, unity)) return {};
         }
         for (size_t i = 0; i < header_.e_shnum; ++i) {
             Section notes{};
             if (!section(i, notes)) return {};
-            if (notes.sh_type == SHT_NOTE && !read_notes(notes.sh_offset, notes.sh_size, result)) return {};
+            if (notes.sh_type == SHT_NOTE && !read_notes(notes.sh_offset, notes.sh_size, result, unity)) return {};
         }
         return result;
     }
@@ -144,7 +144,7 @@ public:
     }
 
 private:
-    bool read_notes(uint64_t offset, uint64_t length, std::vector<uint8_t>& result) const {
+    bool read_notes(uint64_t offset, uint64_t length, std::vector<uint8_t>& result, std::string* unity) const {
         if (!contains(offset, length)) return false;
         uint64_t cursor = offset;
         const uint64_t end = offset + length;
@@ -161,6 +161,16 @@ private:
                 std::vector<uint8_t> id(data_ + cursor + names, data_ + cursor + names + note.n_descsz);
                 if (!result.empty() && result != id) return false;
                 result = std::move(id);
+            }
+            constexpr char owner[] = "Unity Technologies";
+            if (unity && note.n_type == 1 && note.n_namesz == sizeof(owner) &&
+                std::memcmp(data_ + cursor, owner, sizeof(owner)) == 0) {
+                if (note.n_descsz == 0 || note.n_descsz > 128) return false;
+                std::string value(reinterpret_cast<const char*>(data_ + cursor + names), note.n_descsz);
+                if (value.back() == '\0') value.pop_back();
+                if (value.empty() || value.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._-")
+                    != std::string::npos || (!unity->empty() && *unity != value)) return false;
+                *unity = std::move(value);
             }
             cursor += names + desc;
         }
@@ -183,4 +193,34 @@ uintptr_t get_function_rva_from_files(const char* library_path, const char* symb
     auto build_id = library.build_id();
     if (build_id.empty() || build_id != symbols.build_id()) return 0;
     return symbols.function(target_symbol, library);
+}
+
+std::string get_unity_build(const char* path) {
+    ElfFile file(path);
+    std::string build;
+    if (!file.valid() || file.build_id(&build).empty()) return {};
+    return build;
+}
+
+UnitySymbols resolve_unity_symbols(const char* library_path, const char* symbol_path, bool online) {
+    ElfFile library(library_path), symbols(symbol_path);
+    if (!library.valid() || !symbols.valid()) return {};
+    auto id = library.build_id();
+    if (id.empty() || id != symbols.build_id()) return {};
+    UnitySymbols result;
+    result.invoke = symbols.function(
+        "_Z23scripting_method_invoke18ScriptingMethodPtr18ScriptingObjectPtr"
+        "R18ScriptingArgumentsP21ScriptingExceptionPtrb", library);
+    if (!result.invoke) return {};
+    if (online) {
+        result.path_check = symbols.function(
+            "_ZL21IsInForbiddenLocationRKN4core12basic_stringIcNS_20StringStorageDefaultIcEEEEPKPKcm", library);
+        if (!result.path_check || result.path_check == result.invoke) return {};
+    }
+    constexpr char digits[] = "0123456789abcdef";
+    for (auto byte : id) {
+        result.build_id += digits[byte >> 4];
+        result.build_id += digits[byte & 15];
+    }
+    return result;
 }

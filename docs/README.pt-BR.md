@@ -95,9 +95,9 @@ O launcher injeta BepInEx no processo do jogo usando **Pine** (framework de hook
    - **Recursos do jogo** (Assets, Resources, Theme) → contexto do pacote PVZRH
    - **Arquivos/armazenamento** (getFilesDir, SharedPreferences) → Application do launcher
    - **Serviços de janela** (getDisplay, getSystemService) → Context base da Activity original
-6. Hook `ClassLoader.findLibrary()` redireciona o carregamento de .so nativos: libs do jogo vêm do APK, libs do Fusion vêm do launcher, libs .NET/il2cpp/unity vêm do diretório de dados.
-7. Hook do construtor `UnityPlayer` define o campo activity e mostra overlay de injeção.
-8. Hook `UnityPlayer.kill()` bloqueia a primeira chamada por 5 segundos para sobreviver a verificações de integridade.
+6. `ClassLoader.findLibrary()` e Fusion usam o mesmo caminho para o Unity. A configuração da versão seleciona a biblioteca integrada ou a baixada e verificada. Desativar a substituição mantém a biblioteca do jogo.
+7. Os hooks do Pine em `UnityPlayerActivity.onCreate` e no construtor de `UnityPlayer` definem a Activity e exibem a tela de carregamento.
+8. Em `onUnityPlayerQuitted()`, o launcher salva as configurações do modpack e encaminha a chamada para o Unity encerrar normalmente.
 
 Todos os hooks são instalados via Kotlin/Java — nenhum bootstrap nativo `libmain.so` necessário.
 

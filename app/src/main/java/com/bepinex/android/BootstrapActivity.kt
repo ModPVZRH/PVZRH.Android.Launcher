@@ -191,7 +191,9 @@ class BootstrapActivity : Activity() {
         measure("pine") { installBaseHooks(gameContext, targetPackage) }
         val launcherClassName = launcher.className
         updateProgress(R.string.bootstrap_status_installing_hooks, 85)
-        installLauncherOnCreateHook(gameContext.classLoader, launcherClassName)
+        check(installLauncherOnCreateHook(gameContext.classLoader, launcherClassName)) {
+            "Could not install required onCreate hook for $launcherClassName"
+        }
 
         // Start the registered stub via InstrumentationHooks
         updateProgress(R.string.bootstrap_status_launching, 95)
@@ -361,7 +363,6 @@ class BootstrapActivity : Activity() {
             NativeLibraryManager.addFusionLibrary("main")
             NativeLibraryManager.addFusionLibrary("fusion")
             NativeLibraryManager.addDataLibrary("il2cpp")
-            NativeLibraryManager.addDataLibrary("unity")
             NativeLibraryManager.setupLibraryHooks(config)
 
             val stagedFile = FusionConfigStore.write(this, config)
@@ -433,27 +434,21 @@ class BootstrapActivity : Activity() {
         val unityVersion = resolveUnityVersion(appDataDir, copiedData)
         BepInExLog.i("Unity version: $unityVersion")
 
-        // Prepare unstripped libunity.so only when explicitly enabled.
-        // Offline extract from assets, or download then fall back to assets.
-        val useOriginalLibUnity = if (useUnstripped) {
+        val original = File(gameLibDir, "libunity.so")
+        val unity = if (useUnstripped) {
             updateProgress(R.string.bootstrap_status_downloading_libunity, 52)
-            BepInExLog.i("Preparing unstripped libunity.so...")
-            val unstrippedDir = File(File(appDataDir, "libunity"), "unstripped")
-            val downloadedLibUnity = measure("libunity") {
-                LibUnityDownloader.ensureLibUnity(this, unstrippedDir) { detail ->
+            measure("libunity") {
+                LibUnityDownloader.ensureLibUnity(this, original, File(appDataDir, "libunity")) { detail ->
                     updateProgress(R.string.bootstrap_status_downloading_libunity, 52, detail)
                 }
             }
-            if (downloadedLibUnity == null) {
-                BepInExLog.w("Unstripped libunity unavailable; using the game's original libunity.so")
-                true
-            } else {
-                false
-            }
         } else {
-            BepInExLog.i("Unstripped libunity disabled; using the game's original libunity.so")
-            true
+            UnityLibrary(UnityMode.ORIGINAL, original)
         }
+        BepInExLog.i("Unity source ${unity.mode}: ${unity.library}")
+        GameDiagnosticSession.metric("libunity.mode", unity.mode)
+        unity.buildId?.let { GameDiagnosticSession.metric("libunity.buildId", it) }
+        GameDiagnosticSession.metric("pine.version", BuildConfig.PINE_VERSION)
 
         // Apply active modpack (or clear for vanilla mode) with per-modpack state persistence
         updateProgress(R.string.bootstrap_status_deploying, 55)
@@ -519,7 +514,7 @@ class BootstrapActivity : Activity() {
             unityDataDirectory = copiedData.absolutePath,
             unityVersion = unityVersion,
             gameStamp = gameStamp,
-            useOriginalLibUnity = useOriginalLibUnity,
+            unity = unity,
             disableTieredCompilation = disableTieredCompilation
         )
     }

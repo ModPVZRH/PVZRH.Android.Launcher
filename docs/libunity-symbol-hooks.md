@@ -1,9 +1,30 @@
-# Automatic libunity hook resolution
+# Unity library selection and symbol checks
 
-The optional unstripped Unity path resolves `IsInForbiddenLocation` from
-`libunity.sym.so` by its full mangled function name. It no longer assumes a
-fixed RVA. The existing `scripting_method_invoke` hook uses the same checked
-symbol resolver.
+The existing unstripped Unity setting controls replacement. The launcher chooses a single engine before installing the game hooks. Java and Fusion use the same absolute library and symbol paths from the staged configuration.
+
+| Mode | Engine | Symbols | Native behavior |
+| --- | --- | --- | --- |
+| BUNDLED | Launcher installation directory | Private `libunity/libunity.sym.so` | Guard null script calls, keep Unity path checks |
+| ONLINE | Private `libunity/online/libunity.so` | Same directory as the library | Guard null script calls and use the existing private-directory compatibility hook |
+| ORIGINAL | Game installation directory | None | Skip replacement hooks when the setting is off |
+
+Gradle splits `app/src/main/assets/unstrip.lib.zip` into a native library and a symbol asset. The APK contains one copy of each. The installer extracts the executable to `nativeLibraryDir`. The launcher rechecks the packaged digests, including any private copy of the symbols.
+
+## Release configuration
+
+In the release repository, update `info.json` along with the two files. The top-level `unityBuild` is the complete Unity version and revision from the game and replacement ELF notes. The top-level `buildId` is the GNU build ID shared by the **replacement and its symbols**. The game library has a separate GNU build ID. Use `llvm-readelf -n` to inspect the notes. Set `abi` to `arm64-v8a`.
+
+Each of `urlLib` and `urlLibSym` must specify the file's `sha256` (64 hex characters) and `size` (bytes) alongside its existing mirror URLs. Set both `offline-mode` values to `false` to enable online selection. If either flag is true or the release lacks complete verification data, the launcher checks the bundled pair. Identical online and bundled pairs use the installed image when available.
+
+The regular update check caches the pair metadata together. When online mode is advertised through the proxy, the launcher checks the release repository directly over HTTPS before accepting new hashes. A network failure can reuse previously confirmed metadata. An existing online cache must pass the current size, SHA-256, Unity revision, ABI, Build ID and symbol checks. The launcher downloads both files to a staging directory and replaces the live directory in one recoverable transaction. A failed update keeps the previous files and selects a compatible bundled pair. If replacement is enabled and neither pair is usable, startup stops with a diagnostic.
+
+The small `libunityinfo.so` reader checks files without loading Unity. Fusion repeats symbol resolution before `dlopen`. A native initialization failure stops the launch. Retrying requires a fresh game process.
+
+Check `launcher-session.txt` for `pine.version`, `libunity.gameBuild`, `libunity.buildId` and `libunity.mode`. For a replacement engine, `unityHooks.status` records whether all hooks required by the selected mode were installed, even if the device throttled logcat output.
+
+The constructor and `UnityPlayerActivity.onCreate` Pine hooks stay active in all modes. When Unity supplies a lifecycle listener, its `onUnityPlayerQuitted()` callback triggers the shared exit save and records `unityExitAt` before forwarding to the original listener. There is no exit interception. Activity teardown and next-launch recovery remain available.
+
+## Symbol resolution
 
 The bundled Unity 2022.3.62f1c1 library has GNU build ID
 `3465ee5266828bfb8e83cf66807dcc78f76b4f02`. Its symbol companion identifies
@@ -28,11 +49,7 @@ Before returning an RVA, the resolver requires:
 - A unique function definition. Identical SYMTAB/DYNSYM definitions are allowed;
   conflicting definitions are rejected.
 
-Missing or incompatible path-check symbols skip that optional hook with a log
-message. There is no fixed-address fallback. A missing or mismatched companion
-also prevents installing the existing scripting hook. Builds that remove or
-rename this internal function need a verified symbol update before hooking it.
-Using the game's original libunity continues to skip these optional hooks.
+The online mode requires both symbols. The bundled mode only resolves the scripting guard. A missing or mismatched companion prevents either replacement from loading. There is no fixed-address fallback.
 
 ## Regression checks
 
@@ -48,23 +65,18 @@ The fixture cases cover shifted RVAs/file offsets, build-ID mismatch or absence,
 missing/ambiguous/undefined/non-function symbols, malformed note/string/symbol
 tables, invalid executable ranges, wrong architecture and truncated files.
 
-For the Hook integration test, place the executable, both fixture libraries and
-the same testing `libdobby.so` in a temporary device directory. Include
-`libc++_shared.so` for a shared C++ runtime build. Copy each fixture
-to its companion filename (`libunity_symbol_fixture.sym.so` and
-`libunity_symbol_fixture_no_path.sym.so`), then run:
+For the hook integration test, place the executable, both fixture libraries and the same testing `libdobby.so` in a temporary device directory. Include `libc++_shared.so` for a shared C++ runtime build. Each fixture can serve as its own symbol companion. The final two arguments select online compatibility and the expected success value, respectively.
 
 ```sh
-LD_LIBRARY_PATH=. ./libunity_hook_test ./libunity_symbol_fixture.so 1
-LD_LIBRARY_PATH=. ./libunity_hook_test ./libunity_symbol_fixture_no_path.so 1
+export LD_LIBRARY_PATH=.
+both=./libunity_symbol_fixture.so
+guard=./libunity_symbol_fixture_no_path.so
+./libunity_hook_test "$both" "$both" 0 1
+./libunity_hook_test "$both" "$both" 1 1
+./libunity_hook_test "$guard" "$guard" 0 1
+./libunity_hook_test "$guard" "$guard" 1 0
+./libunity_hook_test "$both" "$guard" 1 0
+./libunity_hook_test "$both" missing.sym.so 0 0
 ```
 
-These install real Dobby hooks on the stand-in functions and check the null
-guard, original trampoline and opaque path-object ABI. Replacing a companion
-with the other fixture's file, or removing it, must pass with expected result
-`0`, leaving the stand-in functions unchanged.
-
-The resolver (including the real bundled Unity files) and all four integration
-cases passed on the connected ARM64 Android device. This validates lookup and
-Hook installation; a full game launch with unstripped Unity remains a separate
-acceptance check.
+The tests install Dobby hooks on stand-in functions and check the null guard, original trampoline and path behavior for both modes. Failed validation must leave both functions untouched.

@@ -40,8 +40,10 @@ API 32 及以上的设备在安装期间会临时记录进程和时间。若上�
 退出记录为 `SIGNALED / 9`。只有会话 PID 与系统退出记录一致、且存在本次会话结束前
 5 秒内的 Unity 退出证据时，启动器才跳过仅由该信号触发的异常提示。
 
-优先读取会话内的 `unityExitAt`。若标记缺失或时间不符，检查带时间戳和 PID 的 logcat，
-只接受启动器确认允许 Unity 退出的记录，或系统 `Process` 记录中明确来自
+启动器在 `onUnityPlayerQuitted()` 回调中等待整合包保存，记录 `exitSaveFinished`、`quitSaveMs`
+及 `unityExitAt` 后转发原回调。这里的 5 秒仅用于事后核对日志，启动器不会拦截退出。
+若标记缺失或时间不符，检查带时间戳和 PID 的 logcat，
+只接受旧版启动器允许退出的记录，或系统 `Process` 记录中明确来自
 `UnityPlayer.kill` 的同 PID 自退出调用栈。单独出现 `Sending signal`、`exit_self`、
 Hook 安装日志、被拦截的退出调用或其他进程的日志都不足以忽略异常。
 

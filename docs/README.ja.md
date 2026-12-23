@@ -95,9 +95,9 @@ $apk = "E:\WindowsFile\BepInExt\PVZRH.Android.Launcher\app\build\outputs\apk\deb
    - **ゲームリソース**（Assets、Resources、Theme）→ PVZRH パッケージコンテキスト
    - **ファイル/ストレージ**（getFilesDir、SharedPreferences）→ ランチャー Application
    - **ウィンドウサービス**（getDisplay、getSystemService）→ 元の Activity ベースコンテキスト
-6. `ClassLoader.findLibrary()` フックでネイティブ .so のロードをリダイレクト：ゲームライブラリはゲーム APKから、Fusion ライブラリはランチャーから、.NET/il2cpp/unity ライブラリはデータディレクトリから。
-7. `UnityPlayer` コンストラクターフックで activity フィールドを設定し、注入オーバーレイを表示。
-8. `UnityPlayer.kill()` フックで最初の呼び出しを 5 秒間ブロックし、整合性チェックを回避。
+6. `ClassLoader.findLibrary()` と Fusion は同じ Unity パスを使用します。リリース設定に応じて同梱版または検証済みのダウンロード版を選び、置き換えが無効な場合はゲーム付属のライブラリを使います。
+7. `UnityPlayerActivity.onCreate` と `UnityPlayer` のコンストラクターに Pine フックを設置し、Activity の設定と読み込み画面の表示を行います。
+8. `onUnityPlayerQuitted()` で Mod パックの設定を保存し、ゲーム側にコールバックを転送して Unity を正常終了させます。
 
 すべてのフックは Kotlin/Java からインストールされ、ネイティブ `libmain.so` ブートストラップは不要です。
 

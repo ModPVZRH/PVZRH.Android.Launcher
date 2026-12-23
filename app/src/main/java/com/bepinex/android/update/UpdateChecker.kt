@@ -4,7 +4,6 @@ import android.content.Context
 import com.bepinex.android.BepInExLog
 import com.bepinex.android.settings.AppSettings
 import org.json.JSONObject
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -17,15 +16,17 @@ object UpdateChecker {
         "https://v6.gh-proxy.org/https://github.com/ModPVZRH/PVZRH.Launcher-release/raw/refs/heads/main/info.json"
 
     private const val PREFS_NAME = "update_checker"
-    private const val KEY_URL_LIB = "urlLib"
-    private const val KEY_URL_LIB_SYM = "urlLibSym"
+    private const val KEY_UNITY = "unitySources.v2"
+    private const val KEY_UNITY_AT = "unitySources.at"
     private const val KEY_URL_MARKET = "urlMarket"
 
     data class LibSource(
         val offlineMode: Boolean,
         val github: String = "",
         val ghProxy: String = "",
-        val cos: String = ""
+        val cos: String = "",
+        val sha256: String = "",
+        val size: Long = 0
     ) {
         fun downloadUrls(preferProxy: Boolean): List<String> {
             val ordered = if (preferProxy) {
@@ -41,6 +42,8 @@ object UpdateChecker {
             put("github", github)
             put("gh-proxy", ghProxy)
             put("cos", cos)
+            put("sha256", sha256)
+            put("size", size)
         }
 
         companion object {
@@ -50,7 +53,9 @@ object UpdateChecker {
                 offlineMode = boolValue(obj, "offline-mode", default = true),
                 github = cleanUrl(obj.optString("github")),
                 ghProxy = cleanUrl(obj.optString("gh-proxy")),
-                cos = cleanUrl(obj.optString("cos"))
+                cos = cleanUrl(obj.optString("cos")),
+                sha256 = obj.optString("sha256").lowercase(),
+                size = obj.optLong("size", 0L)
             )
 
             fun cleanUrl(value: String): String {
@@ -63,12 +68,35 @@ object UpdateChecker {
                 return when (val value = obj.opt(key)) {
                     is Boolean -> value
                     is Number -> value.toInt() != 0
-                    is String -> value.equals("true", ignoreCase = true)
+                    is String -> when (value.trim().lowercase()) {
+                        "true", "1" -> true
+                        "false", "0" -> false
+                        else -> default
+                    }
                     else -> default
                 }
             }
         }
     }
+
+    data class LibSources(
+        val unityBuild: String,
+        val abi: String,
+        val buildId: String,
+        val lib: LibSource,
+        val sym: LibSource
+    ) {
+        val offline get() = lib.offlineMode || sym.offlineMode
+
+        fun toJson() = JSONObject()
+            .put("unityBuild", unityBuild).put("abi", abi).put("buildId", buildId)
+            .put("urlLib", lib.toJson()).put("urlLibSym", sym.toJson())
+    }
+
+    internal fun parseLibSources(json: JSONObject) = LibSources(
+        json.optString("unityBuild"), json.optString("abi"), json.optString("buildId").lowercase(),
+        parseLibSource(json, "urlLib"), parseLibSource(json, "urlLibSym")
+    )
 
     data class UpdateInfo(
         val version: String,
@@ -77,8 +105,7 @@ object UpdateChecker {
         val announcementZh: String,
         val announcementEn: String,
         val urlApk: String,
-        val urlLib: LibSource,
-        val urlLibSym: LibSource,
+        val unity: LibSources,
         val urlMarket: String,
         val urlGameBanner: String? = null
     )
@@ -101,21 +128,24 @@ object UpdateChecker {
     private fun infoJsonUrl(context: Context): String =
         if (isChinese(context)) INFO_URL_GH_PROXY else INFO_URL_GITHUB
 
-    fun fetchInfo(context: Context): UpdateInfo? {
-        return try {
-            val url = URL(infoJsonUrl(context))
-            val conn = url.openConnection() as HttpURLConnection
+    private fun fetchJson(url: String): JSONObject {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        try {
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
+            conn.instanceFollowRedirects = url != INFO_URL_GITHUB
             conn.setRequestProperty("User-Agent", "PVZRH-Launcher/1.0")
+            check(conn.responseCode == 200) { "info.json HTTP ${conn.responseCode}" }
+            return conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+        } finally {
+            conn.disconnect()
+        }
+    }
 
-            if (conn.responseCode != 200) {
-                BepInExLog.w("info.json fetch failed: HTTP ${conn.responseCode}")
-                return null
-            }
-
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
+    fun fetchInfo(context: Context): UpdateInfo? {
+        return try {
+            val url = infoJsonUrl(context)
+            val json = fetchJson(url)
 
             val version = json.optString("version", "")
             val allowStart = json.optString("allowStart", "true") == "true"
@@ -129,16 +159,24 @@ object UpdateChecker {
             val urlsApk = json.optJSONObject("urlApk") ?: JSONObject()
             val apkPrefix = if (isZh) "gh-proxy" else "github"
             val urlApk = urlsApk.optString(apkPrefix, urlsApk.optString("github", ""))
-            val urlLib = parseLibSource(json, "urlLib")
-            val urlLibSym = parseLibSource(json, "urlLibSym")
+            val advertised = parseLibSources(json)
+            // A mirror may serve the files, but cannot authorize new native code.
+            val unity = if (url == INFO_URL_GITHUB || advertised.offline) advertised else {
+                try {
+                    parseLibSources(fetchJson(INFO_URL_GITHUB))
+                } catch (error: Exception) {
+                    BepInExLog.w("Cannot verify Unity manifest at origin: ${error.message}")
+                    null
+                }
+            }
+            if (unity != null) cacheLibSources(context, unity)
             val urlMarket = parseMarketBackend(json)
 
             BepInExLog.i(
                 "info.json fetched: version=$version, allowStart=$allowStart, " +
-                    "urlLib.offline=${urlLib.offlineMode}, urlLibSym.offline=${urlLibSym.offlineMode}, " +
+                    "unity.offline=${unity?.offline}, " +
                     "urlMarket=$urlMarket"
             )
-            cacheLibSources(context, urlLib, urlLibSym)
             cacheMarketBackend(context, urlMarket)
 
             UpdateInfo(
@@ -148,8 +186,7 @@ object UpdateChecker {
                 announcementZh = announcementZh,
                 announcementEn = announcementEn,
                 urlApk = urlApk,
-                urlLib = urlLib,
-                urlLibSym = urlLibSym,
+                unity = unity ?: loadCachedLibSources(context) ?: parseLibSources(JSONObject()),
                 urlMarket = urlMarket,
                 urlGameBanner = parseGameBannerUrl(json)
             )
@@ -181,19 +218,12 @@ object UpdateChecker {
         return loadCachedMarketBackend(context).orEmpty()
     }
 
-    /**
-     * Resolve libunity sources from info.json.
-     * Network failure uses the last cached result, then defaults to offline extract.
-     */
-    fun resolveLibSources(context: Context): Pair<LibSource, LibSource> {
-        val info = fetchInfo(context)
-        if (info != null) return info.urlLib to info.urlLibSym
-        loadCachedLibSources(context)?.let {
-            BepInExLog.w("Using cached libunity sources after info.json fetch failure")
-            return it
-        }
-        BepInExLog.w("libunity source unavailable; defaulting to offline extract")
-        return LibSource.OFFLINE to LibSource.OFFLINE
+    /** Reuse the launcher's update check in the fresh game process, including offline launches. */
+    fun resolveLibSources(context: Context): LibSources {
+        val cached = loadCachedLibSources(context)
+        val at = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getLong(KEY_UNITY_AT, 0L)
+        if (cached != null && System.currentTimeMillis() - at in 0L..3_600_000L) return cached
+        return fetchInfo(context)?.unity ?: cached ?: parseLibSources(JSONObject())
     }
 
     private fun parseMarketBackend(json: JSONObject): String {
@@ -224,19 +254,18 @@ object UpdateChecker {
         else LibSource(offlineMode = false, github = url)
     }
 
-    private fun cacheLibSources(context: Context, lib: LibSource, sym: LibSource) {
+    private fun cacheLibSources(context: Context, sources: LibSources) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString(KEY_URL_LIB, lib.toJson().toString())
-            .putString(KEY_URL_LIB_SYM, sym.toJson().toString())
+            .putString(KEY_UNITY, sources.toJson().toString())
+            .putLong(KEY_UNITY_AT, System.currentTimeMillis())
             .commit()
     }
 
-    private fun loadCachedLibSources(context: Context): Pair<LibSource, LibSource>? {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val libRaw = prefs.getString(KEY_URL_LIB, null) ?: return null
-        val symRaw = prefs.getString(KEY_URL_LIB_SYM, null) ?: return null
+    private fun loadCachedLibSources(context: Context): LibSources? {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_UNITY, null) ?: return null
         return try {
-            LibSource.fromJson(JSONObject(libRaw)) to LibSource.fromJson(JSONObject(symRaw))
+            parseLibSources(JSONObject(raw))
         } catch (e: Exception) {
             BepInExLog.w("Failed to read cached libunity sources: ${e.message}")
             null

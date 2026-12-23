@@ -3,11 +3,12 @@
 #include <cstdlib>
 #include <dlfcn.h>
 
-extern "C" bool try_hook_libunity(const char*, const char*);
+extern "C" bool try_hook_libunity(const char*, const char*, bool);
 
 int main(int argc, char** argv) {
-    assert(argc == 3);
-    bool expect_success = std::atoi(argv[2]) != 0;
+    assert(argc == 5);
+    bool online = std::atoi(argv[3]) != 0;
+    bool expect_success = std::atoi(argv[4]) != 0;
     void* handle = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL);
     if (!handle) std::fprintf(stderr, "%s\n", dlerror());
     assert(handle);
@@ -26,15 +27,15 @@ int main(int argc, char** argv) {
     assert(invoke(nullptr, &object, nullptr, nullptr, false) == &object);
     if (check_path) assert(check_path(path_object, blacklist, 1));
 
-    assert(try_hook_libunity(argv[1], nullptr) == expect_success);
+    assert(try_hook_libunity(argv[1], argv[2], online) == expect_success);
     if (expect_success) {
         assert(invoke(nullptr, &object, nullptr, nullptr, false) == nullptr);
         assert(invoke(&object, &object, nullptr, nullptr, false) == &object);
-        if (check_path) assert(!check_path(path_object, blacklist, 1));
+        if (check_path) assert(check_path(path_object, blacklist, 1) == !online);
     } else {
         assert(invoke(nullptr, &object, nullptr, nullptr, false) == &object);
         if (check_path) assert(check_path(path_object, blacklist, 1));
     }
-    std::puts(expect_success ? "PASS: dynamic symbol hooks and original trampoline; optional missing path hook"
+    std::puts(expect_success ? "PASS: mode-specific hooks and original trampoline"
                              : "PASS: mismatched/missing symbols leave all function bytes untouched");
 }

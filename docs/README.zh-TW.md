@@ -95,9 +95,9 @@ $apk = "E:\WindowsFile\BepInExt\PVZRH.Android.Launcher\app\build\outputs\apk\deb
    - **遊戲資源**（Assets、Resources、Theme）→ PVZRH 套件上下文
    - **檔案/儲存**（getFilesDir、SharedPreferences）→ 啟動器 Application
    - **視窗服務**（getDisplay、getSystemService）→ 原始 Activity 基礎 Context
-6. `ClassLoader.findLibrary()` Hook 重新導向原生 .so 載入：遊戲庫來自遊戲 APK，Fusion 庫來自啟動器，.NET/il2cpp/unity 庫來自資料目錄。
-7. `UnityPlayer` 建構函式 Hook 設定 activity 欄位並顯示注入覆蓋層。
-8. `UnityPlayer.kill()` Hook 阻止首次呼叫 5 秒以通過完整性檢查。
+6. `ClassLoader.findLibrary()` 和 Fusion 使用相同的 Unity 路徑。開啟完整程式庫替換時，依發行設定選用內建或已驗證的線上程式庫。關閉後使用遊戲原始程式庫。
+7. 保留 `UnityPlayerActivity.onCreate` 和 `UnityPlayer` 建構函式的 Pine Hook，設定 Activity 並顯示載入畫面。
+8. 收到 `onUnityPlayerQuitted()` 時儲存整合包設定，再轉送遊戲回呼，讓 Unity 正常結束程序。
 
 所有 Hook 均透過 Kotlin/Java 安裝，無需原生 `libmain.so` 引導。
 

@@ -3,6 +3,7 @@ package com.bepinex.android.fusion
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Color
 import android.os.Looper
 import android.view.Gravity
@@ -14,11 +15,8 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import com.bepinex.android.BepInExLog
 import com.bepinex.android.GameDiagnosticSession
-import android.content.Intent
 import top.canyie.pine.Pine
 import top.canyie.pine.callback.MethodHook
-import java.lang.reflect.Constructor
-import java.lang.reflect.Field
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -32,13 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object UnityPlayerHooks {
 
-    private const val TAG = "UnityPlayerHooks"
-    private const val KILL_BLOCK_WINDOW_MS = 5_000L
-
-    private val killHookInstalled = AtomicBoolean(false)
     private val destroyHookInstalled = AtomicBoolean(false)
-    @Volatile
-    private var killInitTimestamp = 0L
 
     private val unityPlayerClassNames = arrayOf(
         "com.unity3d.player.UnityPlayer",
@@ -85,7 +77,6 @@ object UnityPlayerHooks {
 
         BepInExLog.i("Found ${constructors.size} UnityPlayer constructor(s) to hook")
 
-        installKillHook(unityPlayerClass, gameContext.packageName, onExit)
         installActivityContextHook(classLoader, gameContext, fusionApplication, onExit)
 
         // Find activity field on UnityPlayer (usually m_Activity)
@@ -93,10 +84,25 @@ object UnityPlayerHooks {
             field.type == Activity::class.java
         }
 
+        // Save before the original Unity listener is allowed to end the game process.
+        val lifecycle = UnityLifecycle {
+            val start = android.os.SystemClock.elapsedRealtime()
+            GameDiagnosticSession.metric("quitSource", "onUnityPlayerQuitted")
+            try {
+                onExit(true)
+            } finally {
+                GameDiagnosticSession.metric("quitSaveMs", android.os.SystemClock.elapsedRealtime() - start)
+                GameDiagnosticSession.recordUnityExit(gameContext.packageName)
+            }
+        }
+
         // Hook each constructor
         for (constructor in constructors) {
             BepInExLog.i("Hooking UnityPlayer constructor: $constructor")
 
+            val listenerIndex = constructor.parameterTypes.indexOfFirst {
+                it.isInterface && it.name == "com.unity3d.player.IUnityPlayerLifecycleEvents"
+            }
             Pine.hook(constructor, object : MethodHook() {
                 private var activity: Activity? = null
                 private var loadingOverlay: View? = null
@@ -110,11 +116,18 @@ object UnityPlayerHooks {
                         }
 
                         activity = firstArg
+                        if (listenerIndex >= 0) {
+                            callFrame.args[listenerIndex]?.let { listener ->
+                                callFrame.args[listenerIndex] = lifecycle.wrap(
+                                    constructor.parameterTypes[listenerIndex], listener
+                                )
+                            }
+                        }
                         loadingOverlay = showLoadingOverlay(firstArg, "Injecting BepInEx...")
 
                         BepInExLog.i("UnityPlayer constructor argument preserved as Activity: ${firstArg.javaClass.name}")
                     } catch (e: Exception) {
-                        BepInExLog.e("Failed to wrap context in UnityPlayer hook", e)
+                        BepInExLog.e("Failed to prepare UnityPlayer constructor", e)
                     }
                 }
 
@@ -162,66 +175,6 @@ object UnityPlayerHooks {
                     }, 2000)
                 }
             })
-        }
-    }
-
-    /**
-     * Installs the kill() hook using the UnityPlayer class resolved from the
-     * game ClassLoader. This must not use Class.forName(), which would resolve
-     * against the launcher's ClassLoader in release builds.
-     */
-    private fun installKillHook(unityPlayerClass: Class<*>, packageName: String, onExit: (Boolean) -> Unit) {
-        if (!killHookInstalled.compareAndSet(false, true)) {
-            BepInExLog.i("UnityPlayer.kill() hook already installed")
-            return
-        }
-
-        try {
-            val killMethod = generateSequence(unityPlayerClass) { it.superclass }
-                .mapNotNull { clazz ->
-                    clazz.declaredMethods.firstOrNull { method ->
-                        method.name == "kill" && method.parameterCount == 0
-                    }
-                }
-                .firstOrNull()
-                ?: throw NoSuchMethodException(
-                    "kill() not found in ${unityPlayerClass.name} hierarchy"
-                )
-
-            killMethod.isAccessible = true
-            killInitTimestamp = System.currentTimeMillis()
-
-            Pine.hook(killMethod, object : MethodHook() {
-                override fun beforeCall(callFrame: Pine.CallFrame) {
-                    val elapsed = System.currentTimeMillis() - killInitTimestamp
-                    if (elapsed < KILL_BLOCK_WINDOW_MS) {
-                        BepInExLog.i(
-                            "UnityPlayer.kill() intercepted (${elapsed}ms) -- " +
-                                "blocking integrity-check kill"
-                        )
-                        callFrame.result = null
-                    } else {
-                        BepInExLog.i(
-                            "UnityPlayer.kill() allowed after ${elapsed}ms -- " +
-                                "letting process exit"
-                        )
-                        // Unity can kill the process before Activity.onDestroy returns.
-                        onExit(true)
-                        GameDiagnosticSession.recordUnityExit(packageName)
-                    }
-                }
-            })
-
-            BepInExLog.i(
-                "Hooked ${killMethod.declaringClass.name}.kill() " +
-                    "using game ClassLoader (block window: ${KILL_BLOCK_WINDOW_MS}ms)"
-            )
-        } catch (t: Throwable) {
-            killHookInstalled.set(false)
-            throw IllegalStateException(
-                "Failed to hook ${unityPlayerClass.name}.kill()",
-                t
-            )
         }
     }
 

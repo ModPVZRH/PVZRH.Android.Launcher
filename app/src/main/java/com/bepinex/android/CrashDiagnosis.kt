@@ -27,7 +27,7 @@ object CrashDiagnosis {
     private val nativeFrame = Regex("#\\d+\\s+pc\\s+[0-9a-fA-F]+\\s+.*")
 
     // Some Android builds report Unity's deliberate self-kill as SIGNALED/9.
-    // Accept only our allow branch or a Process stack explicitly identifying UnityPlayer.kill.
+    // Older releases logged an allow decision. Current builds rely on the lifecycle marker or Process stack.
     private val allowedKill = Regex("""UnityPlayer\.kill\(\) allowed after \d+ms -- letting process exit""")
     private val unitySelfKill = Regex(
         """^Quit itself,\s+Pid:\s*(\d+)\s+StackTrace:\s*com\.unity3d\.player\.UnityPlayer\.kill(?=[:(\s])"""

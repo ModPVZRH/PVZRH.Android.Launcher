@@ -1,5 +1,20 @@
 package com.bepinex.android.fusion
 
+import java.io.File
+
+enum class UnityMode { ORIGINAL, BUNDLED, ONLINE }
+
+data class UnityLibrary(
+    val mode: UnityMode,
+    val library: File,
+    val symbols: File? = null,
+    val buildId: String? = null
+) {
+    init {
+        require((mode == UnityMode.ORIGINAL) == (symbols == null))
+    }
+}
+
 /** Configuration passed to the native libfusion.so layer. */
 data class FusionConfig(
     /** Directory where the GAME's native libraries are located (Among Us APK lib/arm64-v8a) */
@@ -26,8 +41,8 @@ data class FusionConfig(
     /** Installed versionCode and lastUpdateTime, scoped to appDataDirectory. */
     val gameStamp: String,
 
-    /** If true, use the game's original libunity.so instead of downloading a patched one */
-    val useOriginalLibUnity: Boolean = false,
+    /** Resolved once, before either Java or libmain can load the engine. */
+    val unity: UnityLibrary,
 
     /** If true, start CoreCLR with DOTNET_TieredCompilation=0. */
     val disableTieredCompilation: Boolean = false
@@ -46,7 +61,9 @@ data class FusionConfig(
         appendLine("unityDataDirectory=${unityDataDirectory}")
         appendLine("unityVersion=${unityVersion}")
         appendLine("gameStamp=$gameStamp")
-        appendLine("useOriginalLibUnity=${useOriginalLibUnity}")
+        appendLine("unityMode=${unity.mode}")
+        appendLine("unityPath=${unity.library.absolutePath}")
+        appendLine("unitySymbols=${unity.symbols?.absolutePath.orEmpty()}")
         appendLine("disableTieredCompilation=${disableTieredCompilation}")
     }
 }

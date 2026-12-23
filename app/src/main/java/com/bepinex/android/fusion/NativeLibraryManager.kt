@@ -17,7 +17,7 @@ object NativeLibraryManager {
     /** Libraries from the GAME's APK (redirected to gameLibraryDirectory) */
     private val gameLibraries = mutableListOf<String>()
 
-    /** Unity data libraries (il2cpp, unity) from appDataDirectory */
+    /** Unity data libraries (il2cpp) from appDataDirectory */
     private val dataLibraries = mutableListOf<String>()
 
     /**
@@ -35,7 +35,7 @@ object NativeLibraryManager {
         gameLibraries.add(name)
     }
 
-    /** Register a data library (il2cpp, unity) that should be loaded from appDataDirectory. */
+    /** Register a data library (il2cpp) that should be loaded from appDataDirectory. */
     fun addDataLibrary(name: String) {
         dataLibraries.add(name)
         BepInExLog.i("Data library registered: $name")
@@ -55,6 +55,12 @@ object NativeLibraryManager {
             override fun beforeCall(callFrame: Pine.CallFrame) {
                 val libName = callFrame.args[0].toString()
                 BepInExLog.i("findLibrary: $libName")  // INFO level for debugging
+
+                if (libName == "unity") {
+                    callFrame.result = config.unity.library.absolutePath
+                    BepInExLog.i("findLibrary REDIRECT [unity] → ${callFrame.result}")
+                    return
+                }
 
                 // Check fusion libraries first
                 for (fusionLib in fusionLibraries) {
