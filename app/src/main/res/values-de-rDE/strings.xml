@@ -21,6 +21,7 @@
     <string name="framework_setting_up">Wird eingerichtet…</string>
     <string name="framework_setup_failed">Einrichtung fehlgeschlagen</string>
     <string name="framework_setup_failed_permission">Der Zugriff auf alle Dateien ist erforderlich, um BepInEx zu extrahieren</string>
+    <string name="game_storage_unavailable">Cannot write to game storage for the current user. Unlock this user, check free space and try again.</string>
     <string name="framework_retry">Einrichtung wiederholen</string>
     <string name="extracting">Extrahiere BepInEx …</string>
     <string name="mod_count">%d Mod(s)</string>
