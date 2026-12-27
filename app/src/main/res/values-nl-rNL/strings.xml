@@ -495,6 +495,8 @@
     <string name="crash_reason_anr">Application not responding (ANR)</string>
     <string name="crash_reason_resource">Android terminated the process for excessive resource usage</string>
     <string name="crash_reason_initialization">Process initialization failed</string>
+    <string name="crash_reason_fusion_not_ready">Fusion did not finish loading. The launcher stopped IL2CPP startup to avoid running without mods.</string>
+    <string name="crash_reason_il2cpp_library">The private IL2CPP library is unavailable or its path differs from the one loaded by Fusion. Restart the game from the launcher.</string>
     <string name="crash_reason_unknown">Exit cause could not be determined</string>
     <string name="crash_evidence_hint">The exception, signal and stack frames below are diagnostic evidence. A library or mod appearing in the log does not by itself prove it caused the crash. Missing system traces may prevent an exact diagnosis.</string>
     <string name="crash_reason_label">Exit reason: %1$s</string>
@@ -503,6 +505,8 @@
     <string name="crash_signal">Signal: %1$s</string>
     <string name="crash_bepinex">BepInEx error</string>
     <string name="crash_hint">Please send the exported log to the developer for investigation.</string>
+    <string name="plugin_load_issues">Some plugins did not load</string>
+    <string name="plugin_load_summary">%1$d loaded, %2$d failed, %3$d skipped.\n\nSome mods may be unavailable. Export the logs to see which plugins were affected.</string>
     <string name="crash_export_logs">Export Logs</string>
     <string name="crash_copy">Copy</string>
     <!-- Generic -->
