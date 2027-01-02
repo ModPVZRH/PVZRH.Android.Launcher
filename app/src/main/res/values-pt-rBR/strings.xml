@@ -19,8 +19,8 @@
     <!-- Framework Status -->
     <string name="framework_ready">Portuguese</string>
     <string name="framework_setting_up">Brasil...</string>
-    <string name="framework_setup_failed">Setup failed</string>
-    <string name="framework_setup_failed_permission">All files access is required to extract BepInEx</string>
+    <string name="framework_setup_failed">Falha na configuração</string>
+    <string name="framework_setup_failed_permission">É necessário acesso a todos os arquivos para extrair o BepInEx</string>
     <string name="game_storage_unavailable">Cannot write to game storage for the current user. Unlock this user, check free space and try again.</string>
     <string name="framework_retry">Retry setup</string>
     <string name="extracting">Extracting BepInEx…</string>
